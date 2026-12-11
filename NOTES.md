@@ -36,16 +36,17 @@ local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym
 once; creating another one destroys the previous `VelesUI` and sweeps any
 orphaned ScreenGui copies so reloads cannot stack two menus.
 
-The Lucide sprite sheet is embedded in the file: on the first icon the library
-writes `VelesIcons_<hash>.png` next to the script and resolves it with
-`getcustomasset`. Nothing else has to ship beside `Veles.luau`. The hash is
-part of the filename because executors cache `getcustomasset` results by path —
-a rebuild gets a fresh name instead of rendering yesterday's sheet.
+The Lucide sprite sheet and its cell index (`icons/lucide_sheet.png`,
+`icons/lucide_sheet.json`) live in the GitHub repo. On the first icon the
+library downloads both, caches the PNG as `VelesIcons_<hash>.png` in the
+workspace and resolves it with `getcustomasset`. The hash is part of the
+filename because executors cache `getcustomasset` results by path — a new sheet
+gets a fresh name instead of rendering yesterday's art.
 
 ## Minimal example
 
 ```lua
-local Veles = loadstring(readfile("Veles.luau"))()
+local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/Veles.luau"))()
 
 local Window = Veles:CreateWindow({
     Title = "Veles",
