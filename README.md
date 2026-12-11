@@ -40,3 +40,12 @@ Window:Show()
 
 Toggle the menu with `RightShift` and drag it by the top bar. Run
 `VelesDemo.luau` for the complete example.
+
+## Icons
+
+Roblox `ImageLabel`s can only load Roblox asset ids or local files resolved with
+`getcustomasset`; they cannot load an arbitrary HTTPS URL or an SVG. The library
+therefore fetches each Lucide SVG on first use, rasterizes it to a white 96px
+`EditableImage`, and renders it as a normal `ImageLabel` tinted with
+`ImageColor3`. PNGs such as `icons/logo.png` are written to a local file and
+loaded through `getcustomasset`. There is no prebuilt sheet or icon index.

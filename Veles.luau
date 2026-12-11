@@ -3786,14 +3786,12 @@ end
 function Window:_setWindowPosition(position)
     local viewport = self:_viewport()
     local size = self.Root.AbsoluteSize
-    local maxX = math.max(0, viewport.X - size.X)
-    local maxY = math.max(0, viewport.Y - size.Y)
-    local x = math.clamp(position.X, 0, maxX)
-    local y = math.clamp(position.Y, 0, maxY)
+    local maxX = math.max(0, math.floor(viewport.X - size.X))
+    local maxY = math.max(0, math.floor(viewport.Y - size.Y))
     -- Whole-pixel placement keeps the window's CanvasGroup from resampling its
     -- contents at fractional offsets while dragging (thin strokes shimmer).
-    x = math.min(maxX, math.floor(x + 0.5))
-    y = math.min(maxY, math.floor(y + 0.5))
+    local x = math.clamp(math.floor(position.X + 0.5), 0, maxX)
+    local y = math.clamp(math.floor(position.Y + 0.5), 0, maxY)
     self.Root.AnchorPoint = Vector2.new(0, 0)
     self.Root.Position = UDim2.fromOffset(x, y)
 end
