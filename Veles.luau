@@ -2919,6 +2919,13 @@ end
 function Window.new(options)
     options = options or {}
 
+    -- `Logo` is optional: omitted or empty uses the library's icons/logo.png,
+    -- anything else overrides it (image URL, asset id, local file, or text).
+    local logoSpec = options.Logo
+    if logoSpec == nil or logoSpec == "" then
+        logoSpec = LOGO_URL
+    end
+
     local previous = getgenv().VelesUI
     if type(previous) == "table" and type(previous.Destroy) == "function" then
         pcall(function()
@@ -3139,7 +3146,7 @@ function Window.new(options)
         Visible = false,
         ZIndex = 999999,
     }, self.Gui)
-    local badgeLogo = Icons.logo(self.Badge, 46, options.Logo or LOGO_URL)
+    local badgeLogo = Icons.logo(self.Badge, 46, logoSpec)
     badgeLogo.Position = UDim2.fromOffset(0, 0)
     self.Badge.MouseButton1Click:Connect(function()
         self:Show()
@@ -3186,7 +3193,7 @@ function Window.new(options)
         self:_beginDrag()
     end)
 
-    local headerLogo = Icons.logo(self.Sidebar, 38, options.Logo or LOGO_URL)
+    local headerLogo = Icons.logo(self.Sidebar, 38, logoSpec)
     headerLogo.Position = UDim2.fromOffset(16, 14)
     headerLogo.ZIndex = 5
 
@@ -3245,7 +3252,7 @@ function Window.new(options)
     corner(footerHover, RADIUS_CONTROL)
     self:_pressable(footer, 1, 0.94, footerHover)
 
-    local footerLogo = Icons.logo(footer, 34, options.Logo or LOGO_URL)
+    local footerLogo = Icons.logo(footer, 34, logoSpec)
     footerLogo.Position = UDim2.fromOffset(8, 9)
     footerLogo.ZIndex = 6
     local footerName = label(footer, options.FooterTitle or options.Title or "Veles", 16, T.TextBright, FONT_MEDIUM)

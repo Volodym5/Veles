@@ -92,7 +92,7 @@ Window:SelectTab(rage) -- optional; the first tab is selected automatically
 | Option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Title` / `Subtitle` | string | `Veles` / `Utility Suite` | Header text |
-| `Logo` | string | `icons/logo.png` | Image URL (or local image path) for the badge; plain text still renders a monogram |
+| `Logo` | string | `icons/logo.png` | Optional badge image (URL, asset id, local path, or short text); empty or omitted uses `icons/logo.png` |
 | `Config` | string | `Default` | Initial config name shown in the topbar |
 | `ConfigFolder` | string | — | Enables `SaveConfig` / `LoadConfig` |
 | `FooterTitle` / `FooterSubtitle` | string | `Veles` / `Preferences` | Footer button text |
