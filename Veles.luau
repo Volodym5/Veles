@@ -863,6 +863,17 @@ local function resolveFileAsset(path)
     return nil
 end
 
+-- Stable short hash for per-content cache filenames, so a changed image never
+-- reuses a stale getcustomasset entry.
+local function shortHash(text)
+    local hash = 2166136261
+    for index = 1, #text do
+        hash = bit32.band(hash * 33, 0xFFFFFFFF)
+        hash = bit32.bxor(hash, text:byte(index))
+    end
+    return string.format("%08x", hash)
+end
+
 -- Executors expose different HTTP entry points; try the common ones in order.
 local function httpGet(url)
     local ok, body
@@ -1729,6 +1740,40 @@ local function localImageSource(spec)
     return resolveFileAsset(spec)
 end
 
+-- A remote picture cannot go straight into an ImageLabel (Roblox only loads
+-- its own asset ids), so fetch the bytes, write them once and resolve the
+-- local file through getcustomasset/getsynasset. Cached per URL in memory.
+local REMOTE_IMAGE_CACHE = {}
+local function remoteImageSource(url)
+    local cached = REMOTE_IMAGE_CACHE[url]
+    if cached ~= nil then
+        return cached or nil
+    end
+    local body = httpGet(url)
+    if not body then
+        REMOTE_IMAGE_CACHE[url] = false
+        warn("[Veles] image '" .. url .. "' could not be downloaded")
+        return nil
+    end
+    if type(writefile) ~= "function" then
+        REMOTE_IMAGE_CACHE[url] = false
+        return nil
+    end
+    local extension = string.lower(url:match("%.([%w]+)") or "png")
+    if not IMAGE_EXTENSIONS[extension] then
+        extension = "png"
+    end
+    local file = string.format("VelesImage_%s.%s", shortHash(body), extension)
+    local ok = pcall(writefile, file, body)
+    if not ok then
+        REMOTE_IMAGE_CACHE[url] = false
+        return nil
+    end
+    local asset = resolveFileAsset(file)
+    REMOTE_IMAGE_CACHE[url] = asset or false
+    return asset
+end
+
 -- Resolves any accepted `Icon` value to a holder. Falls back to the grid cell so
 -- a typo degrades to a real icon instead of an empty space.
 local function buildIcon(parent, spec, color, size)
@@ -1764,6 +1809,13 @@ local function buildIcon(parent, spec, color, size)
         -- engine never has to guess what the number means.
         if spec:match("^%d+$") then
             return iconCustom(parent, "rbxassetid://" .. spec, color, s, false)
+        end
+        if spec:match("^https?://") then
+            local remote = remoteImageSource(spec)
+            if remote then
+                return iconCustom(parent, remote, color, s, false)
+            end
+            return iconImage(parent, "grid", color, s)
         end
         if isImageSource(spec) then
             return iconCustom(parent, spec, color, s, false)
@@ -1847,9 +1899,16 @@ function Icons.logo(parent, size, text, circular)
     }, parent)
     corner(holder, circular and 999 or 11)
 
-    local source = type(text) == "string"
-        and (isImageSource(text) and text or localImageSource(text))
-        or nil
+    local source
+    if type(text) == "string" then
+        if text:match("^https?://") then
+            source = remoteImageSource(text)
+        elseif isImageSource(text) then
+            source = text
+        else
+            source = localImageSource(text)
+        end
+    end
     if source then
         new("ImageLabel", {
             BackgroundTransparency = 1,
@@ -1862,6 +1921,15 @@ function Icons.logo(parent, size, text, circular)
     end
 
     local textSize = math.max(10, math.floor(size * 0.5 + 0.5))
+    local monogram = text
+    if type(monogram) ~= "string"
+        or monogram == ""
+        or monogram:match("^%a[%w+.-]*://")
+        or monogram:match("[/\\]")
+        or monogram:match("%.%w+$")
+    then
+        monogram = "VL"
+    end
     local faceX = 0
     -- Monogram badge: a light face over a same-glyph shadow offset 2px left
     -- and 2px down gives the mark depth without a gradient.
@@ -1869,7 +1937,7 @@ function Icons.logo(parent, size, text, circular)
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(-2, 2),
         Size = UDim2.new(1, 0, 1, 0),
-        Text = text or "VL",
+        Text = monogram,
         TextColor3 = Theme.LogoShadow,
         Font = FONT_LOGO,
         TextSize = textSize,
@@ -1882,7 +1950,7 @@ function Icons.logo(parent, size, text, circular)
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(faceX, 0),
         Size = UDim2.new(1, 0, 1, 0),
-        Text = text or "VL",
+        Text = monogram,
         TextColor3 = Theme.White,
         Font = FONT_LOGO,
         TextSize = textSize,

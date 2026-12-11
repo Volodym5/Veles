@@ -38,9 +38,10 @@ The Lucide icons live in the GitHub repo as individual 24×24 SVGs
 (`icons/<name>.svg`). The first time an icon is drawn, the library downloads
 its SVG, flattens the geometry and builds the glyph from the same Frames and
 UIStrokes as the rest of the UI. Geometry is memoised in memory for the rest
-of the session; nothing is written to disk and no sprite sheet or index is
-needed. `icons/logo.png` is fetched the same way and rendered once as the
-badge/header/footer image.
+of the session; no sprite sheet or index is needed and no SVG is written.
+`icons/logo.png` is downloaded once, written to a content-hashed file
+and resolved through `getcustomasset` before it becomes the badge/header/footer
+image; if the executor has no file APIs the badge keeps its `VL` monogram.
 
 ## Minimal example
 
