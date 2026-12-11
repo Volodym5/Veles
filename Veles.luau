@@ -520,27 +520,20 @@ local function checkMark(parent, color, visible)
 end
 
 -- ---------------------------------------------------------------------------
--- icons: the real Lucide artwork, rasterized to one sprite sheet
+-- icons: the Lucide SVG catalog, converted to frames at runtime
 -- ---------------------------------------------------------------------------
--- Every glyph below is the original Lucide 24x24 SVG (its stroke paths with the
--- round caps/joins, not a redrawn approximation) rasterized at 64px per cell by
--- icons/build_icons.py. Each icon is an ImageLabel cropped out of that sheet, so
--- it stays sharp at UI sizes, tints through ImageColor3 and fades through
--- ImageTransparency.
+-- Every glyph is fetched as its original 24x24 Lucide SVG and flattened into
+-- the same Frames/UIStrokes used by the rest of the library. Nothing is
+-- prebuilt or embedded: a new icon is available as soon as its SVG exists in
+-- the repo. Strokes tint and fade through BackgroundColor3/UIStroke.Color.
 --
 -- `Icon` on a tab may be any of:
---   * a keyword            "mouse", "arrow-right", "settings", "close", "arrow"
+--   * a Lucide name        "mouse", "arrow-right", "settings", "close", "arrow"
 --   * a Roblox asset       "rbxassetid://123456", 123456, "rbxasset://...",
 --                          "rbxthumb://...", "https://..."
 --   * a local image file   "myicons/aim.png" (needs isfile + getcustomasset)
 --   * a table              { Image = "rbxassetid://123", Tint = true }
 --   * a builder            function(parent, color, size) return holder end
-
-local ICON_SHEET_CELL = 64
-local ICON_SHEET_COLUMNS = 8
-local ICON_SHEET_URL = "https://raw.githubusercontent.com/Volodym5/Veles/main/icons/lucide_sheet.png"
-local ICON_INDEX_URL = "https://raw.githubusercontent.com/Volodym5/Veles/main/icons/lucide_sheet.json"
-local ICON_SHEET_ASSET = false -- false: unresolved, nil: unavailable
 
 -- Soft radial alpha (white -> transparent), tinted at runtime for the toggle
 -- bloom. 64x64 gaussian falloff, embedded for the same drop-in reason.
@@ -756,12 +749,11 @@ local FROST_B64 = table.concat({
 local FROST_FILE = "VelesFrost_2CF7CF340C24.png"
 local FROST_ASSET = false -- false: unresolved, nil: unavailable
 
--- library key -> cell index in the sheet (row-major, 8 cells per row).
--- Fetched with the sheet at runtime so new cells never need a library release.
-local ICON_CELLS = {}
+-- Icon names resolve against the SVG catalog at draw time; the aliases below
+-- cover friendly words that differ from the Lucide file names.
 
--- Friendly words that are not cell names themselves. Anything here resolves to
--- a real cell, so `Icon = "close"` works as well as `Icon = "x"`.
+-- Friendly words that are not file names themselves. Anything here resolves to
+-- a real SVG, so `Icon = "close"` works as well as `Icon = "x"`.
 local ICON_ALIASES = {
     ["arrow"] = "arrow-right",
     ["chevron"] = "chevron-down",
@@ -774,7 +766,8 @@ local ICON_ALIASES = {
     ["arrowleft"] = "arrow-left",
     ["arrowright"] = "arrow-right",
     ["eyeoff"] = "eye-off",
-    ["lockopen"] = "unlock",
+    ["lockopen"] = "lock-open",
+    ["unlock"] = "lock-open",
     ["aim"] = "target",
     ["aimbot"] = "crosshair",
     ["account"] = "user",
@@ -796,7 +789,7 @@ local ICON_ALIASES = {
     ["hide"] = "eye-off",
     ["show"] = "eye",
     ["locked"] = "lock",
-    ["unlocked"] = "unlock",
+    ["unlocked"] = "lock-open",
     ["favourite"] = "star",
     ["favorite"] = "star",
     ["find"] = "search",
@@ -808,27 +801,32 @@ local ICON_ALIASES = {
     ["console"] = "terminal",
     ["chip"] = "cpu",
     ["signal"] = "wifi",
-    ["reload"] = "refresh",
-    ["sync"] = "refresh",
+    ["reload"] = "refresh-cw",
+    ["sync"] = "refresh-cw",
+    ["refresh"] = "refresh-cw",
     ["lightning"] = "zap",
     ["energy"] = "zap",
     ["picture"] = "image",
     ["photo"] = "image",
-    ["payment"] = "card",
+    ["payment"] = "credit-card",
+    ["card"] = "credit-card",
     ["stack"] = "layers",
     ["puzzle"] = "blocks",
     ["extensions"] = "blocks",
-    ["layout"] = "grid",
-    ["house"] = "home",
+    ["layout"] = "grid-3x3",
+    ["grid"] = "grid-3x3",
+    ["home"] = "house",
     ["url"] = "link",
     ["duplicate"] = "copy",
     ["time"] = "clock",
     ["date"] = "calendar",
     ["shutdown"] = "power",
     ["exit"] = "power",
-    ["money"] = "card",
+    ["money"] = "credit-card",
     ["security"] = "shield",
     ["protect"] = "shield",
+    ["sliders"] = "sliders-horizontal",
+    ["filter"] = "funnel",
 }
 
 local IMAGE_PREFIXES = {
@@ -903,75 +901,6 @@ local function httpGet(url)
     return nil
 end
 
--- Stable short hash for the cache filename, so a changed sheet never reuses a
--- stale executor asset.
-local function shortHash(text)
-    local hash = 2166136261
-    for index = 1, #text do
-        hash = bit32.band(hash * 33, 0xFFFFFFFF)
-        hash = bit32.bxor(hash, text:byte(index))
-    end
-    return string.format("%08x", hash)
-end
-
-local iconIndexLoaded = false
-local function iconIndex()
-    if iconIndexLoaded then
-        return ICON_CELLS
-    end
-    iconIndexLoaded = true
-    local body = httpGet(ICON_INDEX_URL)
-    if not body then
-        warn("[Veles] icon index could not be downloaded")
-        return ICON_CELLS
-    end
-    local ok, data = pcall(function()
-        return HttpService:JSONDecode(body)
-    end)
-    if not ok or type(data) ~= "table" then
-        warn("[Veles] icon index could not be decoded")
-        return ICON_CELLS
-    end
-    for key, cell in pairs(data) do
-        if type(cell) == "number" then
-            ICON_CELLS[key] = cell
-        end
-    end
-    return ICON_CELLS
-end
-
--- The sheet and index live in the repo, so icon updates ship without a library
--- release. Fetch once, then hand the PNG to the executor's asset resolver.
-local function iconSheet()
-    if ICON_SHEET_ASSET ~= false then
-        return ICON_SHEET_ASSET
-    end
-    ICON_SHEET_ASSET = nil
-    if type(writefile) ~= "function" then
-        warn("[Veles] icons need writefile; icon drawing disabled")
-        return nil
-    end
-    local png = httpGet(ICON_SHEET_URL)
-    if not png then
-        warn("[Veles] icon sheet could not be downloaded")
-        return nil
-    end
-    local file = "VelesIcons_" .. shortHash(png) .. ".png"
-    if type(isfile) ~= "function" or not isfile(file) then
-        if not pcall(writefile, file, png) then
-            warn("[Veles] icon sheet could not be written to " .. file)
-            return nil
-        end
-    end
-    local asset = resolveFileAsset(file)
-    if not asset then
-        warn("[Veles] getcustomasset is unavailable; icon drawing disabled")
-        return nil
-    end
-    ICON_SHEET_ASSET = asset
-    return asset
-end
-
 -- Smooth radial sprite used by the switch bloom. Optional: if the executor
 -- cannot resolve files, the switch still works without the glow.
 local function glowTexture()
@@ -1042,6 +971,691 @@ local function glassGrain(parent, zIndex, transparency, tile, radius)
     return grain
 end
 
+-- Runtime Lucide conversion: fetch one 24x24 SVG per icon, flatten its
+-- geometry and draw it with the same Frames/UIStrokes the rest of the library
+-- uses. Nothing is prebuilt or embedded: the SVG catalog in the repo is the
+-- only source of truth.
+
+local ICON_SVG_URL = "https://raw.githubusercontent.com/Volodym5/Veles/main/icons/"
+local LOGO_URL = ICON_SVG_URL .. "logo.png"
+
+local function iconBox(parent, x, y, w, h, color, radius, thickness)
+    local frame = new("Frame", {
+        Position = UDim2.fromOffset(x, y),
+        Size = UDim2.fromOffset(w, h),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, parent)
+    corner(frame, radius or 0)
+    stroke(frame, color or Color3.new(1, 1, 1), thickness or 1.6)
+    return frame
+end
+
+local function iconBar(parent, cx, cy, w, h, color, rotation)
+    local frame = new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(cx, cy),
+        Size = UDim2.fromOffset(math.max(w, 0.01), math.max(h, 0.01)),
+        BackgroundColor3 = color or Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        Rotation = rotation or 0,
+    }, parent)
+    corner(frame, 999)
+    return frame
+end
+
+local function isCommandToken(token)
+    return #token == 1 and string.find("MmLlHhVvCcSsQqTtAaZz", token, 1, true) ~= nil
+end
+
+local function parseAttrs(blob)
+    local attrs = {}
+    for key, value in string.gmatch(blob, "([%w:_%-]+)%s*=%s*\"([^\"]*)\"") do
+        attrs[key] = value
+    end
+    for key, value in string.gmatch(blob, "([%w:_%-]+)%s*=%s*'([^']*)'") do
+        attrs[key] = value
+    end
+    return attrs
+end
+
+local function attrNumber(attrs, key, default)
+    local value = attrs[key]
+    if value == nil then
+        return default
+    end
+    return tonumber(value) or default
+end
+
+local function numberList(text)
+    local out = {}
+    for value in string.gmatch(text or "", "[-+]?%d*%.?%d+") do
+        out[#out + 1] = tonumber(value)
+    end
+    return out
+end
+
+local function pointList(text)
+    local values = numberList(text)
+    local points = {}
+    for index = 1, #values - 1, 2 do
+        points[#points + 1] = { values[index], values[index + 1] }
+    end
+    return points
+end
+
+local function distance(x0, y0, x1, y1)
+    local dx, dy = x1 - x0, y1 - y0
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+local function appendCubic(out, x0, y0, x1, y1, x2, y2, x3, y3, steps)
+    for index = 1, steps do
+        local t = index / steps
+        local mt = 1 - t
+        local a = mt * mt * mt
+        local b = 3 * mt * mt * t
+        local c = 3 * mt * t * t
+        local d = t * t * t
+        out[#out + 1] = {
+            a * x0 + b * x1 + c * x2 + d * x3,
+            a * y0 + b * y1 + c * y2 + d * y3,
+        }
+    end
+end
+
+local function appendQuad(out, x0, y0, x1, y1, x2, y2, steps)
+    for index = 1, steps do
+        local t = index / steps
+        local mt = 1 - t
+        local a = mt * mt
+        local b = 2 * mt * t
+        local c = t * t
+        out[#out + 1] = {
+            a * x0 + b * x1 + c * x2,
+            a * y0 + b * y1 + c * y2,
+        }
+    end
+end
+
+-- SVG endpoint arc -> centre parameterisation (SVG 1.1 F.6.5).
+local function arcPoints(x0, y0, rx, ry, rotation, largeArc, sweep, x1, y1)
+    if rx == 0 or ry == 0 or (x0 == x1 and y0 == y1) then
+        return { { x1, y1 } }
+    end
+    rx, ry = math.abs(rx), math.abs(ry)
+    local phi = math.rad(rotation)
+    local cosPhi, sinPhi = math.cos(phi), math.sin(phi)
+    local dx2, dy2 = (x0 - x1) / 2, (y0 - y1) / 2
+    local x1p = cosPhi * dx2 + sinPhi * dy2
+    local y1p = -sinPhi * dx2 + cosPhi * dy2
+
+    local scale = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+    if scale > 1 then
+        scale = math.sqrt(scale)
+        rx, ry = rx * scale, ry * scale
+    end
+
+    local numerator = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p
+    local denominator = rx * rx * y1p * y1p + ry * ry * x1p * x1p
+    if denominator == 0 then
+        return { { x1, y1 } }
+    end
+    local factor = math.sqrt(math.max(0, numerator / denominator))
+    if largeArc == sweep then
+        factor = -factor
+    end
+
+    local cxp = factor * (rx * y1p) / ry
+    local cyp = factor * (-ry * x1p) / rx
+    local cx = cosPhi * cxp - sinPhi * cyp + (x0 + x1) / 2
+    local cy = sinPhi * cxp + cosPhi * cyp + (y0 + y1) / 2
+
+    local function signedAngle(ux, uy, vx, vy)
+        local dot = ux * vx + uy * vy
+        local norm = math.sqrt(ux * ux + uy * uy) * math.sqrt(vx * vx + vy * vy)
+        if norm == 0 then
+            return 0
+        end
+        local result = math.acos(math.clamp(dot / norm, -1, 1))
+        if ux * vy - uy * vx < 0 then
+            return -result
+        end
+        return result
+    end
+
+    local theta1 = signedAngle(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry)
+    local delta = signedAngle(
+        (x1p - cxp) / rx,
+        (y1p - cyp) / ry,
+        (-x1p - cxp) / rx,
+        (-y1p - cyp) / ry
+    )
+    if sweep == 0 and delta > 0 then
+        delta = delta - 2 * math.pi
+    elseif sweep ~= 0 and delta < 0 then
+        delta = delta + 2 * math.pi
+    end
+
+    local out = {}
+    for index = 1, 16 do
+        local theta = theta1 + delta * (index / 16)
+        local cosTheta, sinTheta = math.cos(theta), math.sin(theta)
+        out[#out + 1] = {
+            cx + rx * cosTheta * cosPhi - ry * sinTheta * sinPhi,
+            cy + rx * cosTheta * sinPhi + ry * sinTheta * cosPhi,
+        }
+    end
+    return out
+end
+
+local function tokenizePath(d)
+    local tokens = {}
+    local index = 1
+    local length = #d
+    local function isDigit(char)
+        return char ~= "" and string.find("0123456789", char, 1, true) ~= nil
+    end
+    while index <= length do
+        local char = string.sub(d, index, index)
+        if string.find("MmLlHhVvCcSsQqTtAaZz", char, 1, true) then
+            tokens[#tokens + 1] = char
+            index = index + 1
+        elseif string.find("0123456789.+-", char, 1, true) then
+            local start = index
+            if char == "+" or char == "-" then
+                index = index + 1
+            end
+            while index <= length and isDigit(string.sub(d, index, index)) do
+                index = index + 1
+            end
+            if index <= length and string.sub(d, index, index) == "." then
+                index = index + 1
+                while index <= length and isDigit(string.sub(d, index, index)) do
+                    index = index + 1
+                end
+            end
+            local exponent = string.sub(d, index, index)
+            if exponent == "e" or exponent == "E" then
+                local nextChar = string.sub(d, index + 1, index + 1)
+                if nextChar == "+" or nextChar == "-" or isDigit(nextChar) then
+                    index = index + 1
+                    nextChar = string.sub(d, index, index)
+                    if nextChar == "+" or nextChar == "-" then
+                        index = index + 1
+                    end
+                    while index <= length and isDigit(string.sub(d, index, index)) do
+                        index = index + 1
+                    end
+                end
+            end
+            tokens[#tokens + 1] = string.sub(d, start, index - 1)
+        else
+            index = index + 1
+        end
+    end
+    return tokens
+end
+
+local function parsePath(d)
+    local tokens = tokenizePath(d)
+    local subpaths = {}
+    local current = {}
+    local cursorX, cursorY = 0, 0
+    local startX, startY = 0, 0
+    local command = nil
+    local index = 1
+    local lastCubicX, lastCubicY, lastQuadX, lastQuadY
+
+    local function flush()
+        if #current > 1 then
+            subpaths[#subpaths + 1] = current
+        end
+        current = {}
+    end
+
+    local function take(count)
+        local values = {}
+        for offset = 1, count do
+            local token = tokens[index]
+            if not token or isCommandToken(token) then
+                return nil
+            end
+            values[offset] = tonumber(token)
+            index = index + 1
+        end
+        return values
+    end
+
+    while index <= #tokens do
+        local token = tokens[index]
+        if isCommandToken(token) then
+            command = token
+            index = index + 1
+            if command == "Z" or command == "z" then
+                if #current > 0 then
+                    current[#current + 1] = { startX, startY }
+                    flush()
+                end
+                cursorX, cursorY = startX, startY
+                lastCubicX, lastCubicY, lastQuadX, lastQuadY = nil, nil, nil, nil
+                command = nil
+            end
+        elseif command == nil then
+            index = index + 1
+        end
+
+        if command then
+            local op = string.upper(command)
+            local relative = command ~= op
+            local values
+            if op == "M" then
+                values = take(2)
+                if not values then
+                    break
+                end
+                local x = relative and cursorX + values[1] or values[1]
+                local y = relative and cursorY + values[2] or values[2]
+                flush()
+                current = { { x, y } }
+                cursorX, cursorY = x, y
+                startX, startY = x, y
+                command = relative and "l" or "L"
+                lastCubicX, lastCubicY, lastQuadX, lastQuadY = nil, nil, nil, nil
+            elseif op == "L" then
+                values = take(2)
+                if not values then
+                    break
+                end
+                local x = relative and cursorX + values[1] or values[1]
+                local y = relative and cursorY + values[2] or values[2]
+                current[#current + 1] = { x, y }
+                cursorX, cursorY = x, y
+            elseif op == "H" then
+                values = take(1)
+                if not values then
+                    break
+                end
+                local x = relative and cursorX + values[1] or values[1]
+                current[#current + 1] = { x, cursorY }
+                cursorX = x
+            elseif op == "V" then
+                values = take(1)
+                if not values then
+                    break
+                end
+                local y = relative and cursorY + values[1] or values[1]
+                current[#current + 1] = { cursorX, y }
+                cursorY = y
+            elseif op == "C" or op == "S" then
+                values = op == "C" and take(6) or take(4)
+                if not values then
+                    break
+                end
+                local c1x, c1y, c2x, c2y, endX, endY
+                if op == "C" then
+                    c1x = relative and cursorX + values[1] or values[1]
+                    c1y = relative and cursorY + values[2] or values[2]
+                    c2x = relative and cursorX + values[3] or values[3]
+                    c2y = relative and cursorY + values[4] or values[4]
+                    endX = relative and cursorX + values[5] or values[5]
+                    endY = relative and cursorY + values[6] or values[6]
+                else
+                    c2x = relative and cursorX + values[1] or values[1]
+                    c2y = relative and cursorY + values[2] or values[2]
+                    if lastCubicX then
+                        c1x = 2 * cursorX - lastCubicX
+                        c1y = 2 * cursorY - lastCubicY
+                    else
+                        c1x, c1y = cursorX, cursorY
+                    end
+                    endX = relative and cursorX + values[3] or values[3]
+                    endY = relative and cursorY + values[4] or values[4]
+                end
+                local length = distance(cursorX, cursorY, c1x, c1y)
+                    + distance(c1x, c1y, c2x, c2y)
+                    + distance(c2x, c2y, endX, endY)
+                appendCubic(
+                    current,
+                    cursorX,
+                    cursorY,
+                    c1x,
+                    c1y,
+                    c2x,
+                    c2y,
+                    endX,
+                    endY,
+                    math.clamp(math.floor(length / 1.2), 6, 24)
+                )
+                lastCubicX, lastCubicY = c2x, c2y
+                lastQuadX, lastQuadY = nil, nil
+                cursorX, cursorY = endX, endY
+            elseif op == "Q" or op == "T" then
+                values = op == "Q" and take(4) or take(2)
+                if not values then
+                    break
+                end
+                local c1x, c1y, endX, endY
+                if op == "Q" then
+                    c1x = relative and cursorX + values[1] or values[1]
+                    c1y = relative and cursorY + values[2] or values[2]
+                    endX = relative and cursorX + values[3] or values[3]
+                    endY = relative and cursorY + values[4] or values[4]
+                else
+                    if lastQuadX then
+                        c1x = 2 * cursorX - lastQuadX
+                        c1y = 2 * cursorY - lastQuadY
+                    else
+                        c1x, c1y = cursorX, cursorY
+                    end
+                    endX = relative and cursorX + values[1] or values[1]
+                    endY = relative and cursorY + values[2] or values[2]
+                end
+                local length = distance(cursorX, cursorY, c1x, c1y)
+                    + distance(c1x, c1y, endX, endY)
+                appendQuad(
+                    current,
+                    cursorX,
+                    cursorY,
+                    c1x,
+                    c1y,
+                    endX,
+                    endY,
+                    math.clamp(math.floor(length / 1.2), 5, 20)
+                )
+                lastQuadX, lastQuadY = c1x, c1y
+                lastCubicX, lastCubicY = nil, nil
+                cursorX, cursorY = endX, endY
+            elseif op == "A" then
+                values = take(7)
+                if not values then
+                    break
+                end
+                local endX = relative and cursorX + values[6] or values[6]
+                local endY = relative and cursorY + values[7] or values[7]
+                local points = arcPoints(
+                    cursorX,
+                    cursorY,
+                    values[1],
+                    values[2],
+                    values[3],
+                    values[4],
+                    values[5],
+                    endX,
+                    endY
+                )
+                for _, point in ipairs(points) do
+                    current[#current + 1] = point
+                end
+                lastCubicX, lastCubicY, lastQuadX, lastQuadY = nil, nil, nil, nil
+                cursorX, cursorY = endX, endY
+            else
+                index = index + 1
+            end
+        end
+    end
+
+    flush()
+    return subpaths
+end
+
+-- Ramer-Douglas-Peucker, iterative: keeps curves smooth without the frame
+-- count exploding on dense glyphs.
+local function simplify(points, epsilon)
+    if #points < 3 or epsilon <= 0 then
+        return points
+    end
+    local keep = {}
+    keep[1] = true
+    keep[#points] = true
+    local stack = { { 1, #points } }
+    while #stack > 0 do
+        local range = table.remove(stack)
+        local first, last = range[1], range[2]
+        if last > first + 1 then
+            local x0, y0 = points[first][1], points[first][2]
+            local x1, y1 = points[last][1], points[last][2]
+            local dx, dy = x1 - x0, y1 - y0
+            local norm = math.sqrt(dx * dx + dy * dy)
+            local bestIndex, bestDistance = -1, -1
+            for index = first + 1, last - 1 do
+                local px, py = points[index][1], points[index][2]
+                local value
+                if norm == 0 then
+                    value = distance(px, py, x0, y0)
+                else
+                    value = math.abs(dy * px - dx * py + x1 * y0 - y1 * x0) / norm
+                end
+                if value > bestDistance then
+                    bestDistance = value
+                    bestIndex = index
+                end
+            end
+            if bestDistance > epsilon then
+                keep[bestIndex] = true
+                stack[#stack + 1] = { first, bestIndex }
+                stack[#stack + 1] = { bestIndex, last }
+            end
+        end
+    end
+    local out = {}
+    for index, point in ipairs(points) do
+        if keep[index] then
+            out[#out + 1] = point
+        end
+    end
+    return out
+end
+
+local function svgPrimitives(svg)
+    local primitives = {}
+    local rootFill = svg:match("<svg[^>]-fill%s*=%s*\"([^\"]*)\"") or "none"
+
+    for tag, blob in string.gmatch(svg, "<%s*([%a]+)%s*([^>]*)>") do
+        tag = string.lower(tag)
+        if tag == "line"
+            or tag == "circle"
+            or tag == "ellipse"
+            or tag == "rect"
+            or tag == "polyline"
+            or tag == "polygon"
+            or tag == "path"
+        then
+            local attrs = parseAttrs(blob)
+            local fill = attrs.fill or rootFill
+            local filled = fill ~= "none" and fill ~= ""
+
+            if tag == "line" then
+                local x1 = attrNumber(attrs, "x1", 0)
+                local y1 = attrNumber(attrs, "y1", 0)
+                local x2 = attrNumber(attrs, "x2", 0)
+                local y2 = attrNumber(attrs, "y2", 0)
+                if distance(x1, y1, x2, y2) > 0.05 then
+                    primitives[#primitives + 1] = {
+                        kind = "polyline",
+                        points = { { x1, y1 }, { x2, y2 } },
+                    }
+                end
+            elseif tag == "circle" then
+                local cx = attrNumber(attrs, "cx", 0)
+                local cy = attrNumber(attrs, "cy", 0)
+                local radius = attrNumber(attrs, "r", 0)
+                if radius > 0 then
+                    primitives[#primitives + 1] = {
+                        kind = filled and "disc" or "circle",
+                        cx = cx,
+                        cy = cy,
+                        rx = radius,
+                        ry = radius,
+                    }
+                end
+            elseif tag == "ellipse" then
+                local cx = attrNumber(attrs, "cx", 0)
+                local cy = attrNumber(attrs, "cy", 0)
+                local rx = attrNumber(attrs, "rx", 0)
+                local ry = attrNumber(attrs, "ry", 0)
+                if rx > 0 and ry > 0 then
+                    if filled then
+                        primitives[#primitives + 1] = {
+                            kind = "disc",
+                            cx = cx,
+                            cy = cy,
+                            rx = math.max(rx, ry),
+                            ry = math.max(rx, ry),
+                        }
+                    else
+                        local points = {}
+                        for index = 0, 31 do
+                            local theta = (index / 32) * math.pi * 2
+                            points[#points + 1] = {
+                                cx + rx * math.cos(theta),
+                                cy + ry * math.sin(theta),
+                            }
+                        end
+                        primitives[#primitives + 1] = { kind = "polyline", points = points }
+                    end
+                end
+            elseif tag == "rect" then
+                local x = attrNumber(attrs, "x", 0)
+                local y = attrNumber(attrs, "y", 0)
+                local width = attrNumber(attrs, "width", 0)
+                local height = attrNumber(attrs, "height", 0)
+                local radius = attrNumber(attrs, "rx", attrNumber(attrs, "ry", 0))
+                if width > 0 and height > 0 then
+                    primitives[#primitives + 1] = {
+                        kind = filled and "fillrect" or "rect",
+                        x = x,
+                        y = y,
+                        w = width,
+                        h = height,
+                        radius = radius,
+                    }
+                end
+            elseif tag == "polyline" or tag == "polygon" then
+                local points = pointList(attrs.points or "")
+                if tag == "polygon" and points[1] then
+                    local first, last = points[1], points[#points]
+                    if first[1] ~= last[1] or first[2] ~= last[2] then
+                        points[#points + 1] = { first[1], first[2] }
+                    end
+                end
+                if #points > 1 then
+                    primitives[#primitives + 1] = { kind = "polyline", points = points }
+                end
+            elseif tag == "path" then
+                for _, subpath in ipairs(parsePath(attrs.d or "")) do
+                    local points = simplify(subpath, 0.18)
+                    if #points > 1 then
+                        primitives[#primitives + 1] = { kind = "polyline", points = points }
+                    end
+                end
+            end
+        end
+    end
+    return primitives
+end
+
+local ICON_SVG_CACHE = {}
+local ICON_GEOMETRY_CACHE = {}
+
+local function iconGeometry(key)
+    local cached = ICON_GEOMETRY_CACHE[key]
+    if cached ~= nil then
+        return cached or nil
+    end
+    local svg = ICON_SVG_CACHE[key]
+    if svg == nil then
+        svg = httpGet(ICON_SVG_URL .. key .. ".svg")
+        ICON_SVG_CACHE[key] = svg or false
+    end
+    if not svg then
+        ICON_GEOMETRY_CACHE[key] = false
+        warn("[Veles] icon '" .. key .. "' could not be downloaded")
+        return nil
+    end
+    local primitives = svgPrimitives(svg)
+    if #primitives == 0 then
+        ICON_GEOMETRY_CACHE[key] = false
+        return nil
+    end
+    ICON_GEOMETRY_CACHE[key] = primitives
+    return primitives
+end
+
+local function drawGeometry(holder, primitives, color, size)
+    local k = size / 24
+    local thickness = math.max(1, size * 0.09)
+    for _, primitive in ipairs(primitives) do
+        local kind = primitive.kind
+        if kind == "circle" then
+            local radius = primitive.rx
+            iconBox(
+                holder,
+                (primitive.cx - radius) * k,
+                (primitive.cy - radius) * k,
+                radius * 2 * k,
+                radius * 2 * k,
+                color,
+                999,
+                thickness
+            )
+        elseif kind == "rect" then
+            iconBox(
+                holder,
+                primitive.x * k,
+                primitive.y * k,
+                primitive.w * k,
+                primitive.h * k,
+                color,
+                (primitive.radius or 0) * k,
+                thickness
+            )
+        elseif kind == "disc" then
+            iconBar(
+                holder,
+                primitive.cx * k,
+                primitive.cy * k,
+                primitive.rx * 2 * k,
+                primitive.ry * 2 * k,
+                color
+            )
+        elseif kind == "fillrect" then
+            local frame = new("Frame", {
+                Position = UDim2.fromOffset(primitive.x * k, primitive.y * k),
+                Size = UDim2.fromOffset(primitive.w * k, primitive.h * k),
+                BackgroundColor3 = color,
+                BorderSizePixel = 0,
+            }, holder)
+            corner(frame, (primitive.radius or 0) * k)
+        elseif kind == "polyline" then
+            local points = primitive.points
+            for index = 1, #points - 1 do
+                local x0, y0 = points[index][1], points[index][2]
+                local x1, y1 = points[index + 1][1], points[index + 1][2]
+                local length = distance(x0, y0, x1, y1)
+                if length > 0.05 then
+                    iconBar(
+                        holder,
+                        ((x0 + x1) / 2) * k,
+                        ((y0 + y1) / 2) * k,
+                        length * k,
+                        thickness,
+                        color,
+                        math.deg(math.atan2(y1 - y0, x1 - x0))
+                    )
+                end
+            end
+        end
+    end
+end
+
+local function iconPlaceholder(holder, color, size)
+    local k = size / 24
+    iconBox(holder, 4 * k, 4 * k, 16 * k, 16 * k, color, 3 * k, math.max(1, size * 0.09))
+    iconBar(holder, 12 * k, 12 * k, 2.5 * k, 2.5 * k, color)
+end
+
+
 local function iconRoot(parent, s)
     return new("Frame", {
         BackgroundTransparency = 1,
@@ -1051,30 +1665,18 @@ local function iconRoot(parent, s)
 end
 
 -- A transparent holder (what call sites position, recolor and fade) with the
--- cropped Lucide artwork inside it. Signatures are unchanged.
+-- converted SVG geometry inside it. Signatures are unchanged.
 local function iconImage(parent, key, color, size, tint)
     local s = size or 18
     local holder = iconRoot(parent, s)
-    iconIndex()
-    local cell = ICON_CELLS[key]
-    local asset = iconSheet()
-    if not asset or not cell then
-        return holder
+    key = ICON_ALIASES[key] or key
+    local primitives = iconGeometry(key)
+    local paint = tint == false and Color3.new(1, 1, 1) or (color or Color3.new(1, 1, 1))
+    if primitives then
+        drawGeometry(holder, primitives, paint, s)
+    else
+        iconPlaceholder(holder, paint, s)
     end
-    local image = new("ImageLabel", {
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        Size = UDim2.fromOffset(s, s),
-        Image = asset,
-        ImageRectOffset = Vector2.new(
-            (cell % ICON_SHEET_COLUMNS) * ICON_SHEET_CELL,
-            math.floor(cell / ICON_SHEET_COLUMNS) * ICON_SHEET_CELL
-        ),
-        ImageRectSize = Vector2.new(ICON_SHEET_CELL, ICON_SHEET_CELL),
-        ImageColor3 = tint == false and Color3.new(1, 1, 1) or (color or Color3.new(1, 1, 1)),
-        ScaleType = Enum.ScaleType.Stretch,
-    }, holder)
-    image:SetAttribute("VelesTint", tint ~= false)
     return holder
 end
 
@@ -1098,15 +1700,10 @@ end
 
 local function iconKey(spec)
     local key = spec:lower():gsub("^%s+", ""):gsub("%s+$", ""):gsub("[%s_]+", "-")
-    iconIndex()
-    if ICON_CELLS[key] then
-        return key
+    if key == "" then
+        return nil
     end
-    local alias = ICON_ALIASES[key]
-    if alias and ICON_CELLS[alias] then
-        return alias
-    end
-    return nil
+    return ICON_ALIASES[key] or key
 end
 
 local function isImageSource(spec)
@@ -1250,6 +1847,20 @@ function Icons.logo(parent, size, text, circular)
     }, parent)
     corner(holder, circular and 999 or 11)
 
+    local source = type(text) == "string"
+        and (isImageSource(text) and text or localImageSource(text))
+        or nil
+    if source then
+        new("ImageLabel", {
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Size = UDim2.fromScale(1, 1),
+            Image = source,
+            ScaleType = Enum.ScaleType.Fit,
+        }, holder)
+        return holder
+    end
+
     local textSize = math.max(10, math.floor(size * 0.5 + 0.5))
     local faceX = 0
     -- Monogram badge: a light face over a same-glyph shadow offset 2px left
@@ -1302,15 +1913,11 @@ function Icons.x(parent, color, size)
     return iconImage(parent, "x", color, size)
 end
 
--- Every fetched cell is also reachable directly, including keys added after
--- this library was written. camelCase helpers keep working for the ones above.
+-- Any catalog name is also reachable directly. camelCase helpers keep working
+-- for the icons above; unknown names render the fallback mark.
 setmetatable(Icons, {
     __index = function(self, key)
         if type(key) ~= "string" then
-            return nil
-        end
-        iconIndex()
-        if ICON_CELLS[key] == nil then
             return nil
         end
         local builder = function(parent, color, size)
@@ -2464,7 +3071,7 @@ function Window.new(options)
         Visible = false,
         ZIndex = 999999,
     }, self.Gui)
-    local badgeLogo = Icons.logo(self.Badge, 46, options.Logo or "VL")
+    local badgeLogo = Icons.logo(self.Badge, 46, options.Logo or LOGO_URL)
     badgeLogo.Position = UDim2.fromOffset(0, 0)
     self.Badge.MouseButton1Click:Connect(function()
         self:Show()
@@ -2511,7 +3118,7 @@ function Window.new(options)
         self:_beginDrag()
     end)
 
-    local headerLogo = Icons.logo(self.Sidebar, 38, options.Logo or "VL")
+    local headerLogo = Icons.logo(self.Sidebar, 38, options.Logo or LOGO_URL)
     headerLogo.Position = UDim2.fromOffset(16, 14)
     headerLogo.ZIndex = 5
 
@@ -2570,7 +3177,7 @@ function Window.new(options)
     corner(footerHover, RADIUS_CONTROL)
     self:_pressable(footer, 1, 0.94, footerHover)
 
-    local footerLogo = Icons.logo(footer, 34, options.Logo or "VL")
+    local footerLogo = Icons.logo(footer, 34, options.Logo or LOGO_URL)
     footerLogo.Position = UDim2.fromOffset(8, 9)
     footerLogo.ZIndex = 6
     local footerName = label(footer, options.FooterTitle or options.Title or "Veles", 16, T.TextBright, FONT_MEDIUM)
@@ -3094,8 +3701,8 @@ function Window:_hideAllDots()
     end
 end
 
--- Icons are ImageLabels cropped from the Lucide sheet, so tinting means
--- ImageColor3. Frames/UIStrokes stay supported for anything else a caller passes.
+-- Icons are Frames/UIStrokes converted from Lucide SVGs, so tinting means
+-- BackgroundColor3/UIStroke.Color. ImageLabels stay supported for custom art.
 function Window:_recolorIcon(holder, color, duration)
     if not holder then
         return
@@ -3129,8 +3736,8 @@ function Window:_recolorIcon(holder, color, duration)
     end
 end
 
--- Fades an icon: ImageTransparency for the sheet crops, BackgroundTransparency
--- for genuine fills, Transparency for strokes.
+-- Fades an icon: ImageTransparency for custom art, BackgroundTransparency for
+-- fills, Transparency for strokes.
 function Window:_iconAlpha(holder, alpha, duration)
     if not holder then
         return

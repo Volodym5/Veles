@@ -6,7 +6,7 @@ UI-local acrylic blur that only affects the area behind the window.
 
 ## Files
 
-- `Veles.luau` — the library (single file; the icon sheet is fetched from GitHub at runtime, configs use executor file APIs)
+- `Veles.luau` — the library (single file; each icon SVG and the logo are fetched from GitHub at runtime, configs use executor file APIs)
 - `VelesDemo.luau` — a full Rage-page demo, plus Visuals and Inventory subtab examples
 - `NOTES.md` — implementation notes and design decisions
 - `ui_visual_spec.md` — measured layout and material target

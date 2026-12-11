@@ -11,13 +11,11 @@ embossed knobs, no 3D bevels. The detailed target is recorded in
 `ui_visual_spec.md`; this file documents how the implementation reaches it.
 
 - `Veles.luau` — the library (single file, no dependencies beyond executor
-  file APIs for configs and an HTTP fetch for the icon sheet)
+  file APIs for configs and HTTP fetches for the Lucide SVG icons)
 - `VelesDemo.luau` — a full Rage-page demo / visual test harness, plus Visuals
   and Inventory subtab examples
-- `icons/lucide_sheet.png` + `icons/lucide_sheet.json` — the runtime icon sheet
-  and its cell index, fetched from GitHub on first icon use
-- `icons/build_icons.py` — local tool that rasterizes the real Lucide SVGs into
-  that sheet; rerun it only when the icon set changes
+- `icons/` — the Lucide SVG catalog plus `logo.png`; every file is fetched on
+  demand and converted at runtime, so there is no prebuilt sheet or index
 - `references/` — the target reference captures used for layout and colour
   (local only, not part of the published tree)
 - `ui_visual_spec.md` — the measured layout/material target
@@ -36,12 +34,13 @@ local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym
 once; creating another one destroys the previous `VelesUI` and sweeps any
 orphaned ScreenGui copies so reloads cannot stack two menus.
 
-The Lucide sprite sheet and its cell index (`icons/lucide_sheet.png`,
-`icons/lucide_sheet.json`) live in the GitHub repo. On the first icon the
-library downloads both, caches the PNG as `VelesIcons_<hash>.png` in the
-workspace and resolves it with `getcustomasset`. The hash is part of the
-filename because executors cache `getcustomasset` results by path — a new sheet
-gets a fresh name instead of rendering yesterday's art.
+The Lucide icons live in the GitHub repo as individual 24×24 SVGs
+(`icons/<name>.svg`). The first time an icon is drawn, the library downloads
+its SVG, flattens the geometry and builds the glyph from the same Frames and
+UIStrokes as the rest of the UI. Geometry is memoised in memory for the rest
+of the session; nothing is written to disk and no sprite sheet or index is
+needed. `icons/logo.png` is fetched the same way and rendered once as the
+badge/header/footer image.
 
 ## Minimal example
 
@@ -51,7 +50,7 @@ local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym
 local Window = Veles:CreateWindow({
     Title = "Veles",
     Subtitle = "Utility Suite",
-    Logo = "VL",
+    Logo = "https://raw.githubusercontent.com/Volodym5/Veles/main/icons/logo.png",
     Config = "Default",
     ConfigFolder = "Veles/configs",
     FooterTitle = "Veles",
@@ -92,7 +91,7 @@ Window:SelectTab(rage) -- optional; the first tab is selected automatically
 | Option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `Title` / `Subtitle` | string | `Veles` / `Utility Suite` | Header text |
-| `Logo` | string | `AE` | Text inside the header/footer badge |
+| `Logo` | string | `icons/logo.png` | Image URL (or local image path) for the badge; plain text still renders a monogram |
 | `Config` | string | `Default` | Initial config name shown in the topbar |
 | `ConfigFolder` | string | — | Enables `SaveConfig` / `LoadConfig` |
 | `FooterTitle` / `FooterSubtitle` | string | `Veles` / `Preferences` | Footer button text |
@@ -174,16 +173,18 @@ the same visual state a top-level `Dim` tab has.
 
 ### `Icon`
 
-`Icon` accepts the built-in Lucide set by keyword, your own Roblox artwork, a
-local file, or a builder function. All four forms are resolved by
-`Icons.build`, which the sidebar uses; a typo falls back to `grid` instead of an
+`Icon` accepts a Lucide name, your own Roblox artwork, a local file, or a
+builder function. All four forms are resolved by `Icons.build`, which the
+sidebar uses; an unknown name falls back to the placeholder glyph instead of an
 empty slot.
 
 ```lua
-Icon = "mouse"                       -- keyword (case/space/underscore tolerant)
+Icon = "mouse"                       -- Lucide name (case/space/underscore tolerant)
 Icon = "arrow"                       -- alias -> arrow-right
 Icon = "close"                       -- alias -> x
-Icon = "arrow-right"                 -- any of the 64 sheet cells
+Icon = "arrow-right"                 -- any file in icons/<name>.svg
+Icon = "card"                        -- alias -> credit-card
+Icon = "grid"                        -- alias -> grid-3x3
 Icon = "rbxassetid://1234567"        -- Roblox asset id, kept in its own colours
 Icon = "1234567"                     -- same id as a string
 Icon = 1234567                       -- same, as a number
@@ -198,34 +199,38 @@ Icon = function(parent, color, size)  -- full control
 end
 ```
 
-- **Keywords.** The sheet carries 64 cells: `crosshair target mouse keyboard
-  gamepad image layers card blocks sliders grid search save globe settings home
-  user users bell chevron-down chevron-up chevron-left chevron-right arrow-up
-  arrow-down arrow-left arrow-right ellipsis check x plus minus star heart eye
-  eye-off lock unlock shield swords skull ghost gift trophy folder file link
-  download upload copy trash pencil monitor terminal cpu wifi code zap database
-  clock calendar filter refresh power`.
-- **Aliases.** Common words resolve to cells: `arrow` (arrow-right), `close`
-  (x), `dots`/`more` (ellipsis), `cog`/`gear` (settings), `aim` (target),
+- **Names.** Any SVG in the catalog works: `crosshair target mouse keyboard
+  gamepad image layers credit-card blocks sliders-horizontal grid-3x3 search save
+  globe settings house user users bell chevron-down chevron-up chevron-left
+  chevron-right arrow-up arrow-down arrow-left arrow-right ellipsis check x plus
+  minus star heart eye eye-off lock lock-open shield swords skull ghost gift
+  trophy folder file link download upload copy trash pencil monitor terminal cpu
+  wifi code zap database clock calendar funnel refresh-cw power`. The file name is
+  the key; the library fetches `icons/<key>.svg` on first draw and converts it.
+- **Aliases.** Friendly words resolve to catalog files: `arrow` (arrow-right),
+  `close` (x), `dots`/`more` (ellipsis), `cog`/`gear` (settings), `aim` (target),
   `aimbot` (crosshair), `account`/`profile` (user), `group`/`team` (users),
   `notification` (bell), `find` (search), `add` (plus), `bin`/`delete` (trash),
   `edit` (pencil), `hide` (eye-off), `show` (eye), `favourite` (star),
   `sword` (swords), `screen`/`desktop` (monitor), `console` (terminal),
-  `chip` (cpu), `signal` (wifi), `reload`/`sync` (refresh), `lightning` (zap),
-  `picture`/`photo` (image), `payment`/`money` (card), `stack` (layers),
-  `puzzle`/`extensions` (blocks), `layout` (grid), `house` (home), `url`
-  (link), `duplicate` (copy), `time` (clock), `date` (calendar),
-  `exit`/`shutdown` (power), `security`/`protect` (shield). Multi-word cells are
+  `chip` (cpu), `signal` (wifi), `reload`/`sync`/`refresh` (refresh-cw),
+  `lightning` (zap), `picture`/`photo` (image), `payment`/`money`/`card`
+  (credit-card), `stack` (layers), `puzzle`/`extensions` (blocks),
+  `layout`/`grid` (grid-3x3), `house`/`home` (house), `url` (link),
+  `duplicate` (copy), `time` (clock), `date` (calendar), `unlock`/`lockopen`
+  (lock-open), `filter` (funnel), `sliders` (sliders-horizontal),
+  `exit`/`shutdown` (power), `security`/`protect` (shield). Multi-word names are
   matched in any casing, with spaces, dashes or underscores: `Chevron Down`,
   `chevron_down`, `chevron-down`, `chevronDown` and `chevron` all hit the same
-  cell, and a pasted `roblox.com/asset/?id=…` link is reduced to its id.
-- **Custom artwork is not tinted by default** — nav accent tinting would
-  recolour a logo. Pass `Tint = true` in the table form (or set the
-  `VelesTint` attribute yourself) to follow the theme; `_recolorIcon` skips
-  anything marked `false`, while `_iconAlpha` still fades it. `Tint` applies to
-  image sources; keywords are sheet cells and always take the nav colour.
+  icon, and a pasted `roblox.com/asset/?id=...` link is reduced to its id.
+- **Tinting.** Generated icons are Frames/UIStrokes, so they take the nav colour
+  through `BackgroundColor3`/`UIStroke.Color` and fade through the matching
+  transparency. Custom images are `ImageLabel`s: they keep their own colours by
+  default, and `Tint = true` (or the `VelesTint` attribute) makes them follow
+  the theme instead. `_recolorIcon` skips custom art tagged `VelesTint = false`,
+  while `_iconAlpha` still fades it.
 - Custom images use `ScaleType = Fit`, so a non-square logo keeps its aspect;
-  sheet cells use `Stretch` on a 1:1 grid.
+  generated SVGs scale from the original 24×24 box to the requested size.
 
 
 Omit `Column` to let the tab balance the two columns automatically. Sections are
@@ -798,8 +803,8 @@ The rest is layered translucent fill plus grain:
   the page. The current `0.13/0.08` pair is the requested 2-point increase over
   `0.11/0.08` and stays exactly at the limit.
 - **Frost grain.** A 128×128 tileable noise image is embedded as base64
-  (`VelesFrost_2CF7CF340C24.png`, written once per session and resolved like
-  the icon sheet). It is drawn as an `ImageLabel` with `ScaleType = Tile`
+  (`VelesFrost_2CF7CF340C24.png`, written once per session and resolved with
+  `getcustomasset`). It is drawn as an `ImageLabel` with `ScaleType = Tile`
   (`TileSize` 220–300): 3% over the window base, 1.5% over the rail and page.
   It gives the fills the etched texture of frosted glass and hides banding.
   Popups no longer carry grain: they use the page tint under the card frost so
@@ -847,34 +852,32 @@ The rest is layered translucent fill plus grain:
   boxes and dropdowns are flat white-overlay fills with the shared hairline.
   There is no glow anywhere — the lit toggle is just the accent track and its
   off-white knob.
-- **Icons.** Every glyph in `Icons` is the real Lucide artwork, not a
-  reconstruction: `icons/build_icons.py` renders the original 24×24 SVG stroke
-  paths (round caps/joins, 2/24 stroke) with resvg at 64px per cell, downsamples
-  with LANCZOS and packs them into one 512×512, 8-column sheet of 64 icons. The
-  sheet and its cell index (`icons/lucide_sheet.png`, `icons/lucide_sheet.json`)
-  live in the repo and are downloaded on first icon use; the PNG is cached per
-  session as `VelesIcons_<hash>.png` and resolved through `getcustomasset`
-  (falling back to `getsynasset`). The content hash in the filename dodges the
-  per-path asset cache in executors: rewriting the same name kept serving the
-  old sheet, and new cells can ship without a library update. `Icons` uses an
-  `__index` metatable, so fetched cells are reachable directly
-  (`Icons["arrow-right"]`) even when this library predates them.
-  `Icons.build(parent, spec, color, size)` resolves a keyword (with aliases and
+- **Icons.** Every glyph is the real Lucide artwork, not a reconstruction. The
+  repo stores each icon as its original 24×24 SVG (round caps/joins, 2/24
+  stroke). On first use the library downloads `icons/<name>.svg`, parses the
+  supported primitives (`line`, `circle`, `ellipse`, `rect`, `polyline`,
+  `polygon`, `path` including arcs and Béziers), flattens them under a
+  Ramer–Douglas–Peucker pass and draws the result with the same Frames and
+  UIStrokes as the rest of the UI. Geometry is memoised in memory per session;
+  no PNG sheet, cell index or `getcustomasset` round-trip is involved, so new
+  icons ship by adding an SVG to the repo. `Icons` uses an `__index` metatable,
+  so any catalog name is reachable directly (`Icons["arrow-right"]`) even when
+  this library predates it.
+  `Icons.build(parent, spec, color, size)` resolves a name (with aliases and
   space/underscore tolerance), a Roblox asset id/URL, a local image file, a
   table (`{ Image, Tint }` / `{ Key }`) or a builder function, and returns the
-  same transparent holder the old builders did. Sheet cells crop via
-  `ImageRectOffset`/`ImageRectSize` with `ScaleType = Stretch`, custom artwork
-  uses `Fit` and keeps its own colours unless `Tint = true`. Tinting is
-  `ImageColor3`, fading is `ImageTransparency`, so `_recolorIcon`/`_iconAlpha`
-  keep working; `_recolorIcon` skips `ImageLabel`s tagged `VelesTint = false`.
-  The sidebar calls `Icons.build(iconHolder, tab.Icon, ...)`, so any accepted
-  `Icon` form works without touching the library. `blocks` (stacked modules) is
-  used for the Extensions tab; `Icons.puzzle` remains as an alias. The small
-  marks are the real `chevron-down`, `ellipsis`, `check` and `x` cells; because
-  Lucide's chevron fills only half of its 24-unit box, it renders at 1.5× and is
-  centred inside the original-size holder. If the executor exposes no
-  file/asset APIs the icons are skipped with one warning rather than falling
-  back to drawn shapes.
+  same transparent holder the old builders did. Generated glyphs tint through
+  `BackgroundColor3`/`UIStroke.Color` and fade through `BackgroundTransparency`;
+  custom artwork stays an `ImageLabel` with `ScaleType = Fit` and keeps its own
+  colours unless `Tint = true`. `_recolorIcon` skips custom art tagged
+  `VelesTint = false`; `_iconAlpha` still fades it. The sidebar calls
+  `Icons.build(iconHolder, tab.Icon, ...)`, so any accepted `Icon` form works
+  without touching the library. `blocks` (stacked modules) is used for the
+  Extensions tab; `Icons.puzzle` remains as an alias. The small marks are the
+  real `chevron-down`, `ellipsis`, `check` and `x` SVGs; because Lucide's
+  chevron fills only half of its 24-unit box, it renders at 1.5× and is centred
+  inside the original-size holder. A failed fetch draws the placeholder glyph
+  and warns once per name.
 - **Drag coordinates.** `UserInputService:GetMouseLocation()` is reported in
   screen space (y=0 is the top of the display, above Roblox's top bar), while
   `GuiObject.AbsolutePosition` is reported in inset-excluded viewport space. On
@@ -997,11 +1000,11 @@ screenshots, not judged by eye alone.
 - **Slider drag cadence** — with the window shifted mid-drag, the value
   re-samples every frame and the fill width matches the cursor fraction exactly;
   programmatic sets glide on `Slide` and an immediate drag cancels the tween.
-- **Icons** — every tab glyph is real Lucide artwork tinted through
-  `ImageColor3`; the active crosshair reads deep blue while muted rows stay
-  `TextMuted`, and zoomed 12–18px captures show smooth curves and round caps.
-  The sheet resolves through `getcustomasset` and
-  `ImageRectOffset`/`ImageRectSize` pick each 64px cell.
+- **Icons** — every tab glyph is real Lucide artwork fetched as an SVG and
+  converted to Frames/UIStrokes at runtime; the active crosshair reads deep blue
+  while muted rows stay `TextMuted`, and zoomed 12–18px captures show smooth
+  curves and round caps. Geometry is cached in memory per name, so the second
+  draw performs no HTTP request.
 - **Unload** — `Window:Destroy()` clears the ScreenGui and `getgenv()`; the
   `VelesUIPlate` and `VelesUIBlur` are destroyed and the saved quality level
   is restored.

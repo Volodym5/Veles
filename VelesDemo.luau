@@ -2,9 +2,8 @@
 --[[
     Veles UI demo
     --------------
-    Reproduces the Rage page layout. Self-contained: the library and its icon
-    sheet are fetched from GitHub at runtime, so this file can be injected
-    directly:
+    Reproduces the Rage page layout. Self-contained: the library and its icons
+    are fetched from GitHub at runtime, so this file can be injected directly:
 
         loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/VelesDemo.luau"))()
 ]]
@@ -14,7 +13,7 @@ local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym
 local Window = Veles:CreateWindow({
     Title = "Veles",
     Subtitle = "Utility Suite",
-    Logo = "VL",
+    Logo = "https://raw.githubusercontent.com/Volodym5/Veles/main/icons/logo.png",
     Config = "Default",
     ConfigFolder = "Veles/configs",
     FooterTitle = "Veles",
