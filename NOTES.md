@@ -11,19 +11,25 @@ embossed knobs, no 3D bevels. The detailed target is recorded in
 `ui_visual_spec.md`; this file documents how the implementation reaches it.
 
 - `Veles.luau` — the library (single file, no dependencies beyond executor
-  file APIs for configs/icons)
+  file APIs for configs and an HTTP fetch for the icon sheet)
 - `VelesDemo.luau` — a full Rage-page demo / visual test harness, plus Visuals
   and Inventory subtab examples
-- `icons/build_icons.py` — rasterizes the real Lucide SVGs into
-  `icons/lucide_sheet.png` and `icons/lucide_sheet.b64` (the copy embedded in the
-  library); rerun it only when the icon set changes
+- `icons/lucide_sheet.png` + `icons/lucide_sheet.json` — the runtime icon sheet
+  and its cell index, fetched from GitHub on first icon use
+- `icons/build_icons.py` — local tool that rasterizes the real Lucide SVGs into
+  that sheet; rerun it only when the icon set changes
 - `references/` — the target reference captures used for layout and colour
+  (local only, not part of the published tree)
 - `ui_visual_spec.md` — the measured layout/material target
 
 ## Loading
 
 ```lua
-local Veles = loadstring(readfile("Veles.luau"))()
+-- demo (library + icons fetched at runtime)
+loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/VelesDemo.luau"))()
+
+-- library only
+local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/Veles.luau"))()
 ```
 
 `readfile` paths are workspace-relative in most executors. Create the window
@@ -844,10 +850,14 @@ The rest is layered translucent fill plus grain:
   reconstruction: `icons/build_icons.py` renders the original 24×24 SVG stroke
   paths (round caps/joins, 2/24 stroke) with resvg at 64px per cell, downsamples
   with LANCZOS and packs them into one 512×512, 8-column sheet of 64 icons. The
-  PNG is embedded in the library as base64, written once per session to
-  `VelesIcons_<hash>.png` and resolved through `getcustomasset` (falling back
-  to `getsynasset`). The content hash in the filename dodges the per-path asset
-  cache in executors: rewriting the same name kept serving the old sheet.
+  sheet and its cell index (`icons/lucide_sheet.png`, `icons/lucide_sheet.json`)
+  live in the repo and are downloaded on first icon use; the PNG is cached per
+  session as `VelesIcons_<hash>.png` and resolved through `getcustomasset`
+  (falling back to `getsynasset`). The content hash in the filename dodges the
+  per-path asset cache in executors: rewriting the same name kept serving the
+  old sheet, and new cells can ship without a library update. `Icons` uses an
+  `__index` metatable, so fetched cells are reachable directly
+  (`Icons["arrow-right"]`) even when this library predates them.
   `Icons.build(parent, spec, color, size)` resolves a keyword (with aliases and
   space/underscore tolerance), a Roblox asset id/URL, a local image file, a
   table (`{ Image, Tint }` / `{ Key }`) or a builder function, and returns the
