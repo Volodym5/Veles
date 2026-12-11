@@ -186,7 +186,7 @@ local ANIM = {
     Slide = 0.24,
     Open = 0.24,
     Close = 0.20,
-    Tab = 0.20,
+    Page = 0.26,
     Stagger = 0.035,
 }
 
@@ -2847,16 +2847,17 @@ function Window:_stopTweens(obj, keys)
     end
 end
 
--- Shared motion entry point. Pass an ANIM name ("Hover", "Tab", ...) or a
+-- Shared motion entry point. Pass an ANIM name ("Hover", "Page", ...) or a
 -- numeric duration. Ease-out only, so nothing overshoots. Short feedback uses
--- Cubic; sliders use Sine (the gentlest curve, so the travel reads as a glide
--- instead of a snap with a long tail); everything else uses Quint.
+-- Cubic; page swaps and sliders use Sine (the gentlest curve, so the travel
+-- reads as a glide instead of a snap with a long tail); everything else uses
+-- Quint.
 function Window:_anim(obj, properties, kind)
     local duration = type(kind) == "number" and kind or (ANIM[kind or "Hover"] or ANIM.Hover)
     local style = Enum.EasingStyle.Quint
     if kind == "Hover" then
         style = Enum.EasingStyle.Cubic
-    elseif kind == "Slide" then
+    elseif kind == "Slide" or kind == "Page" then
         style = Enum.EasingStyle.Sine
     end
     self:_tween(obj, TweenInfo.new(duration, style, Enum.EasingDirection.Out), properties)
@@ -4103,7 +4104,7 @@ function Window:_updateSidebar(animate)
                 self:_anim(highlight, {
                     Position = entry.Row.Position,
                     Size = entry.Row.Size,
-                }, "Tab")
+                }, "Slide")
             else
                 highlight.Position = entry.Row.Position
                 highlight.Size = entry.Row.Size
@@ -4176,6 +4177,45 @@ function Window:_scrollNavTo(preferredY)
     nav.CanvasPosition = Vector2.new(0, math.clamp(target, 0, canvas - height))
 end
 
+-- Positions every nav row for the currently open group. Rows exist for all
+-- tabs and subtabs; only the open tab's subtab rows are visible, so switching
+-- groups is a handful of property writes instead of a full rebuild.
+function Window:_layoutSidebar()
+    local selected = self.SelectedTab
+    local openTab = selected and (selected.ParentTab or selected) or nil
+    local y = 0
+    for _, group in ipairs(self._NavGroups or {}) do
+        local heading = self.NavHeadings[group.Name]
+        if heading then
+            heading.Position = UDim2.fromOffset(26, y)
+        end
+        y += 21
+        for _, tab in ipairs(group.Tabs) do
+            local entry = self.NavRows[tab]
+            if entry then
+                entry.Row.Position = UDim2.fromOffset(NAV_ROW_X, y)
+            end
+            y += NAV_ROW_H + NAV_ROW_GAP
+            local expanded = tab == openTab
+            for _, sub in ipairs(tab.SubTabs or {}) do
+                local subEntry = self.NavRows[sub]
+                if subEntry then
+                    subEntry.Row.Visible = expanded
+                    if expanded then
+                        subEntry.Row.Position = UDim2.fromOffset(NAV_ROW_X + SUBTAB_INDENT, y)
+                        y += SUBTAB_H + SUBTAB_GAP
+                    end
+                end
+            end
+            if expanded then
+                y += NAV_ROW_GAP
+            end
+        end
+        y += 28
+    end
+    self.NavFrame.CanvasSize = UDim2.fromOffset(0, y + 4)
+end
+
 function Window:_buildSidebar()
     local T = self.Theme
     local nav = self.NavFrame
@@ -4190,17 +4230,21 @@ function Window:_buildSidebar()
             tostring(tab.Icon),
             tostring(tab.Dim),
         }, "|")
-        -- Only the open tab lists its subtabs, so the signature changes exactly
-        -- when rows are added or removed.
-        if tab == openTab then
-            for _, sub in ipairs(tab.SubTabs or {}) do
-                parts[#parts + 1] = "sub|" .. tostring(sub.Name) .. "|" .. tostring(sub.Icon)
-            end
+        -- The signature covers every subtab, not just the open group's, so
+        -- opening a group only repositions existing rows.
+        for _, sub in ipairs(tab.SubTabs or {}) do
+            parts[#parts + 1] = "sub|" .. table.concat({
+                tostring(sub.Name),
+                tostring(sub.Icon),
+                tostring(sub.Dim),
+            }, "|")
         end
     end
     local signature = table.concat(parts, ";")
     if signature == self.NavSignature and self.NavHighlight then
+        self:_layoutSidebar()
         self:_updateSidebar(true)
+        self:_scrollNavTo()
         return
     end
     self.NavSignature = signature
@@ -4242,6 +4286,11 @@ function Window:_buildSidebar()
             table.insert(order, group)
         end
         table.insert(groups[group], tab)
+    end
+
+    self._NavGroups = {}
+    for _, groupName in ipairs(order) do
+        table.insert(self._NavGroups, { Name = groupName, Tabs = groups[groupName] })
     end
 
     local y = 0
@@ -4315,9 +4364,10 @@ function Window:_buildSidebar()
 
             y += NAV_ROW_H + NAV_ROW_GAP
 
-            -- Subtabs of the open tab: indented, 32px tall, a 15px icon and
-            -- 15px text, so they never read as more tabs.
-            if tab == openTab then
+            -- Every subtab gets a row now, hidden until its parent is open.
+            -- Building them during setup means the first expansion is instant
+            -- and their artwork is fetched before anyone clicks.
+            do
                 for _, sub in ipairs(tab.SubTabs or {}) do
                     local subActive = sub == selected
                     local subDim = (not subActive) and sub.Dim
@@ -4330,6 +4380,7 @@ function Window:_buildSidebar()
                         Text = "",
                         AutoButtonColor = false,
                         BorderSizePixel = 0,
+                        Visible = false,
                         ZIndex = 5,
                     }, nav)
                     corner(subRow, RADIUS_CONTROL)
@@ -4397,7 +4448,7 @@ function Window:_buildSidebar()
         y += 28
     end
 
-    nav.CanvasSize = UDim2.fromOffset(0, y + 4)
+    self:_layoutSidebar()
     self:_updateSidebar(previousRect ~= nil)
     self:_scrollNavTo(scrollY)
 end
@@ -4577,32 +4628,40 @@ function Window:SelectTab(target)
     self.TabToken = (self.TabToken or 0) + 1
     local token = self.TabToken
 
+    -- Do the rail and scroll work before the first tween starts. Starting a
+    -- 0.26s motion and then rebuilding the sidebar in the same frame hid most
+    -- of the travel behind the hitch, which is what made the swap read as a
+    -- snap.
+    self.Page.CanvasSize = UDim2.fromOffset(0, math.max(target.CanvasHeight or PAGE_H, PAGE_H))
+    self.Page.CanvasPosition = Vector2.zero
+    self:_buildSidebar()
+
     for _, view in ipairs(self:_pages()) do
         local page = view.page
         if view == target then
             page.Visible = true
+            page.ZIndex = 4
             if self.Animations and previous and previous ~= target then
-                -- Start partly visible so the content area never flashes empty,
-                -- then fade the last stretch in.
-                page.GroupTransparency = 0.4
-                page.Position = UDim2.fromOffset(6, 0)
-                self:_anim(page, {
-                    GroupTransparency = 0,
-                    Position = UDim2.fromOffset(0, 0),
-                }, "Tab")
+                -- A long, gentle glide. The content fade finishes sooner than
+                -- the slide so the incoming page is readable while it settles.
+                page.GroupTransparency = 0.3
+                page.Position = UDim2.fromOffset(18, 0)
+                self:_anim(page, { Position = UDim2.fromOffset(0, 0) }, "Page")
+                self:_anim(page, { GroupTransparency = 0 }, 0.16)
             else
                 page.GroupTransparency = 0
                 page.Position = UDim2.fromOffset(0, 0)
             end
         elseif view == previous and self.Animations and previous ~= target then
             -- The old page leaves quickly; a slow cross-fade ghosts two pages.
+            page.ZIndex = 3
             self:_anim(page, {
                 GroupTransparency = 1,
                 Position = UDim2.fromOffset(-4, 0),
-            }, 0.10)
+            }, 0.12)
             -- Hide just after the tween lands, otherwise the tween's last frame
             -- writes the end values back over the reset.
-            task.delay(0.14, function()
+            task.delay(0.16, function()
                 if self.TabToken ~= token or self.SelectedTab == view then
                     return
                 end
@@ -4614,12 +4673,10 @@ function Window:SelectTab(target)
             page.Visible = false
             page.GroupTransparency = 0
             page.Position = UDim2.fromOffset(0, 0)
+            page.ZIndex = 3
         end
     end
 
-    self.Page.CanvasSize = UDim2.fromOffset(0, math.max(target.CanvasHeight or PAGE_H, PAGE_H))
-    self.Page.CanvasPosition = Vector2.zero
-    self:_buildSidebar()
     self:_fire(self.Options.OnTabChanged, target)
     return target
 end

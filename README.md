@@ -49,3 +49,10 @@ therefore fetches each Lucide SVG on first use, rasterizes it to a white 96px
 `EditableImage`, and renders it as a normal `ImageLabel` tinted with
 `ImageColor3`. PNGs such as `icons/logo.png` are written to a local file and
 loaded through `getcustomasset`. There is no prebuilt sheet or icon index.
+
+## Tabs and subtabs
+
+Pages switch with an 18px Sine glide over 0.26s and a short cross-fade. Subtab
+rows and their icons are built during setup and hidden until the parent tab is
+open, so expanding a tab only repositions rows — the first Visuals or Inventory
+open does no network, raster or row-rebuild work.

@@ -594,8 +594,10 @@ opening a dropdown adds an accent focus ring by recolouring the control's shared
 
 One shared vocabulary lives at the top of the file as `ANIM` and every control
 goes through `Window:_anim(object, properties, kind)`, which uses Quint ease-out
-for everything except `Hover`/`Press` (Cubic, so feedback lands inside the
-gesture). No bounce, no elastic, no back. Ease-out only; nothing idles.
+by default, Cubic for `Hover` (so feedback lands inside the gesture), and Sine
+for `Slide`/`Page` (the gentlest curve, so travel reads as a glide rather than a
+snap with a long tail). No bounce, no elastic, no back. Ease-out only; nothing
+idles.
 
 **No control ever animates its size.** Growing a thumb on hover or shrinking a
 knob on press is a resize, and any resize reads as a bounce even when the tween
@@ -606,10 +608,10 @@ nav highlight (its box follows a uniform row).
 | Kind | Time | Used for |
 | --- | --- | --- |
 | `Hover` | 0.12s | row wash, tints, icon/arrow colour, dots, menus, toggle knob |
-| `Slide` | 0.24s | slider fill + thumb on programmatic sets (Sine out) |
+| `Slide` | 0.24s | slider fill + thumb on programmatic sets, nav indicator glide (Sine out) |
 | `Open` | 0.24s | window fade-in |
 | `Close` | 0.20s | window fade-out |
-| `Tab` | 0.20s | page fade + slide, indicator glide |
+| `Page` | 0.26s | page slide on tab/subtab switches (Sine out) |
 | `Stagger` | 0.035s | per-card delay on reopen |
 
 - **Window** — a `CanvasGroup` named `Fade` holds the window. Show fades
@@ -619,11 +621,15 @@ nav highlight (its box follows a uniform row).
   resamples every label and is the largest resize in the UI. With no drop
   shadow on the window, the whole panel fades as one layer.
 - **Tabs** — each page is a `CanvasGroup`. The incoming page starts at
-  `GroupTransparency 0.4` (so the card area never flashes empty) and fades to 0
-  while sliding +6 → 0px over 0.2s. The outgoing page leaves quickly — 0.10s to
-  transparency 1 and −4px — because a slow cross-fade ghosts two pages. It is
-  hidden just after its tween lands. `TabToken` cancels stale fades.
-- **Sidebar** — the shared `NavHighlight` glides/resizes over `Tab`, so the
+  `GroupTransparency 0.3` (so the card area never flashes empty), fades to 0
+  over 0.16s and glides +18 → 0px over 0.26s on **Sine** ease-out, which keeps
+  the first frames from jumping most of the distance the way Quint did. The
+  outgoing page leaves quickly — 0.12s to transparency 1 and −4px — because a
+  slow cross-fade ghosts two pages. It is hidden just after its tween lands.
+  `TabToken` cancels stale fades. The rail and scroll reset happen *before* the
+  page tweens start, so a sidebar update can never eat the first frame of the
+  slide and make a 0.26s move read as a snap.
+- **Sidebar** — the shared `NavHighlight` glides/resizes over `Slide`, so the
   indicator travels with the box. There is no accent spine and no label shift
   any more: the selected row is a white-7% glass pill (`NavActive` drawn at
   `OVERLAY_SELECTED`) and the label swaps from `TextMuted` to `TextBright`
@@ -631,7 +637,12 @@ nav highlight (its box follows a uniform row).
   Icons never move
   or scale; only their colour tweens through `Window:_recolorIcon`. Subtabs reuse the same highlight (they are rows
   in the same scrolling rail), so opening a subtab slides the pill from the
-  parent down into the nested row.
+  parent down into the nested row. Every subtab row (and its icon) is built
+  when the subtab is created and simply hidden while its parent is closed;
+  `Window:_layoutSidebar()` then only repositions rows and toggles visibility
+  when the open group changes. Expanding a tab therefore does no HTTP, no
+  rasterization and no row rebuild — the first Visuals/Inventory open is
+  instant instead of rebuilding the whole rail.
 - **Popups** — menus, option panels and search are `CanvasGroups`. They fade
   in from `GroupTransparency 1 → 0` while sliding 4px into place; dropdown
   chevrons rotate 0 → 180°. Closing destroys the popup. Their surface is the
@@ -868,7 +879,9 @@ The rest is layered translucent fill plus grain:
   the surrounding `CanvasGroup` is resampled. The white raster is cached in
   memory per icon, so all sizes and tints share one image; nothing is written to
   disk, no sprite sheet or cell index is involved, and new icons ship by adding
-  an SVG to the repo. If `EditableImage`/`ImageContent` is unavailable, the
+  an SVG to the repo. Subtab rows exist from setup (hidden until their parent
+  opens), so their SVGs are fetched and rasterized during injection rather than
+  during the first click. If `EditableImage`/`ImageContent` is unavailable, the
   library falls back to the same geometry drawn as Frames and UIStrokes.
   `Icons` uses an `__index` metatable, so any catalog name is reachable directly
   (`Icons["arrow-right"]`) even when this library predates it.
@@ -981,6 +994,12 @@ screenshots, not judged by eye alone.
   selecting a parent opens its first subtab, the parent row stays lit, the pill
   lands on the nested row, and `GetTab("Visuals/Player")` /
   `SelectTab("Visuals/World")` both resolve.
+- **Tab/subtab switching** — the first Visuals open takes 1.5ms (was 17.4ms
+  when the rail rebuilt and fetched its subtab SVGs on click) and reuses the
+  same nav-row instances; twelve rapid switches measured 0.5–1.9ms each. Live
+  page `Position` samples stepped `18 → 16 → 13 → 11 → 9 → 7 → 6 → 4 → 3 → 2 →
+  1 → 0` over ~0.25s while `GroupTransparency` went `0.30 → 0` in the first
+  ~0.1s, and a 12-switch run logged one 27ms frame (normal render variance).
 - **Tooltips** — the demo's Silent Aim, Field of View and Delay Shot rows carry
   `Tooltip` strings; hover delay is 0.4s, the panel is `#090A0C` with a
   hairline, and it dismisses on leave, focus loss, tab switch or hide.
