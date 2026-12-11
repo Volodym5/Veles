@@ -2,11 +2,14 @@
 --[[
     Veles UI demo
     --------------
-    Reproduces the Rage page layout. Requires Veles.luau to sit next to
-    this file in the executor workspace.
+    Reproduces the Rage page layout. Self-contained: the library and its icon
+    sheet are fetched from GitHub at runtime, so this file can be injected
+    directly:
+
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/VelesDemo.luau"))()
 ]]
 
-local Veles = loadstring(readfile("Veles.luau"))()
+local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/Veles.luau"))()
 
 local Window = Veles:CreateWindow({
     Title = "Veles",
@@ -18,6 +21,7 @@ local Window = Veles:CreateWindow({
     FooterSubtitle = "Preferences",
     ToggleKey = Enum.KeyCode.RightShift,
     AutoSave = false,
+    Acrylic = true,
 })
 
 local rage = Window:CreateTab({ Name = "Rage", Group = "AIMBOT", Icon = "crosshair" })
@@ -396,5 +400,6 @@ actions:CreateButton({
 })
 
 Window:SelectTab(rage)
+Window:Show()
 
 return Window
