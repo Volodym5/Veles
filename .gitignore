@@ -1,0 +1,7 @@
+# Local-only design references and icon build tooling
+/references/
+/icons/
+
+# OS junk
+.DS_Store
+Thumbs.db
