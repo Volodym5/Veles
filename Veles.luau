@@ -1593,6 +1593,223 @@ local function iconGeometry(key)
     return primitives
 end
 
+-- Rasterized icons. A converted SVG is drawn once into an EditableImage at
+-- 96px and then rendered as a normal ImageLabel, tinted per instance and
+-- downscaled by the engine. That keeps the glyph a real image while the window
+-- moves: dozens of subpixel Frames inside a moving CanvasGroup shimmer, a
+-- single image does not. If the client lacks EditableImage/ImageContent the
+-- frame geometry below is still used.
+local ICON_RASTER_SIZE = 96
+local ICON_RASTER_CACHE = {}
+local ICON_RASTER_IMAGES = {}
+local ICON_WHITE = Color3.new(1, 1, 1)
+local ICON_BLEND = Enum.ImageCombineType and Enum.ImageCombineType.BlendSourceOver
+local ICON_AA = Enum.AntiAliasing and Enum.AntiAliasing.Enabled
+
+-- Lucide uses a 2-unit stroke in a 24-unit box. DrawLine is one pixel wide, so
+-- a thick anti-aliased stroke is a band of parallel lines plus round caps and
+-- joins; BlendSourceOver accumulates the edge coverage instead of leaving
+-- seams between the lines.
+local function rasterThickLine(image, x0, y0, x1, y1, width)
+    local dx, dy = x1 - x0, y1 - y0
+    local length = math.sqrt(dx * dx + dy * dy)
+    local cap = math.max(1, math.floor(width / 2 + 0.5))
+    if length < 0.001 then
+        image:DrawCircle(Vector2.new(x0, y0), cap, ICON_WHITE, 0, ICON_BLEND, ICON_AA)
+        return
+    end
+    local nx, ny = -dy / length, dx / length
+    local half = width / 2
+    local step = 0.5
+    local offset = -half + step / 2
+    while offset < half do
+        image:DrawLine(
+            Vector2.new(x0 + nx * offset, y0 + ny * offset),
+            Vector2.new(x1 + nx * offset, y1 + ny * offset),
+            ICON_WHITE,
+            0,
+            ICON_BLEND,
+            ICON_AA
+        )
+        offset += step
+    end
+    image:DrawCircle(Vector2.new(x0, y0), cap, ICON_WHITE, 0, ICON_BLEND, ICON_AA)
+    image:DrawCircle(Vector2.new(x1, y1), cap, ICON_WHITE, 0, ICON_BLEND, ICON_AA)
+end
+
+local function rasterPolyline(image, points, k, width)
+    for index = 1, #points - 1 do
+        rasterThickLine(
+            image,
+            points[index][1] * k,
+            points[index][2] * k,
+            points[index + 1][1] * k,
+            points[index + 1][2] * k,
+            width
+        )
+    end
+end
+
+local function rasterCircleOutline(image, cx, cy, rx, ry, k, width)
+    local steps = 64
+    local previousX, previousY
+    for index = 0, steps do
+        local theta = (index / steps) * math.pi * 2
+        local x = (cx + rx * math.cos(theta)) * k
+        local y = (cy + ry * math.sin(theta)) * k
+        if previousX then
+            rasterThickLine(image, previousX, previousY, x, y, width)
+        end
+        previousX, previousY = x, y
+    end
+end
+
+-- Turns a rect into a closed point list, rounding the corners when rx > 0.
+local function roundedRectPoints(x, y, w, h, radius)
+    local r = math.clamp(radius or 0, 0, math.min(w, h) / 2)
+    local points = {}
+    if r <= 0.01 then
+        points[1] = { x, y }
+        points[2] = { x + w, y }
+        points[3] = { x + w, y + h }
+        points[4] = { x, y + h }
+        points[5] = { x, y }
+        return points
+    end
+    local steps = 5
+    local corners = {
+        { x + w - r, y + r, -math.pi / 2 },
+        { x + w - r, y + h - r, 0 },
+        { x + r, y + h - r, math.pi / 2 },
+        { x + r, y + r, math.pi },
+    }
+    points[#points + 1] = { x + r, y }
+    for _, corner in ipairs(corners) do
+        for index = 0, steps do
+            local theta = corner[3] + (index / steps) * (math.pi / 2)
+            points[#points + 1] = {
+                corner[1] + r * math.cos(theta),
+                corner[2] + r * math.sin(theta),
+            }
+        end
+    end
+    points[#points + 1] = { x + r, y }
+    return points
+end
+
+local function rasterFillRect(image, primitive, k)
+    local x, y = primitive.x * k, primitive.y * k
+    local w, h = primitive.w * k, primitive.h * k
+    local r = math.clamp((primitive.radius or 0) * k, 0, math.min(w, h) / 2)
+    if r <= 0.01 then
+        image:DrawRectangle(Vector2.new(x, y), Vector2.new(w, h), ICON_WHITE, 0, ICON_BLEND)
+        return
+    end
+    -- A rounded rectangle is the union of a tall centre strip, two side strips
+    -- and four corner discs; rectangle edges are not anti-aliased, but the
+    -- 96px art is downscaled at every UI size anyway.
+    image:DrawRectangle(
+        Vector2.new(x + r, y),
+        Vector2.new(w - 2 * r, h),
+        ICON_WHITE,
+        0,
+        ICON_BLEND
+    )
+    image:DrawRectangle(
+        Vector2.new(x, y + r),
+        Vector2.new(r, h - 2 * r),
+        ICON_WHITE,
+        0,
+        ICON_BLEND
+    )
+    image:DrawRectangle(
+        Vector2.new(x + w - r, y + r),
+        Vector2.new(r, h - 2 * r),
+        ICON_WHITE,
+        0,
+        ICON_BLEND
+    )
+    local radius = math.max(1, math.floor(r + 0.5))
+    local corners = {
+        { x + r, y + r },
+        { x + w - r, y + r },
+        { x + r, y + h - r },
+        { x + w - r, y + h - r },
+    }
+    for _, corner in ipairs(corners) do
+        image:DrawCircle(
+            Vector2.new(corner[1], corner[2]),
+            radius,
+            ICON_WHITE,
+            0,
+            ICON_BLEND,
+            ICON_AA
+        )
+    end
+end
+
+local function buildRasterIcon(key, primitives)
+    local cached = ICON_RASTER_CACHE[key]
+    if cached ~= nil then
+        return cached or nil
+    end
+    local ok, image, content = pcall(function()
+        local editable = game:GetService("AssetService"):CreateEditableImage({
+            Size = Vector2.new(ICON_RASTER_SIZE, ICON_RASTER_SIZE),
+        })
+        local k = ICON_RASTER_SIZE / 24
+        local width = 2 * k
+        for _, primitive in ipairs(primitives) do
+            local kind = primitive.kind
+            if kind == "polyline" then
+                rasterPolyline(editable, primitive.points, k, width)
+            elseif kind == "circle" then
+                rasterCircleOutline(
+                    editable,
+                    primitive.cx,
+                    primitive.cy,
+                    primitive.rx,
+                    primitive.rx,
+                    k,
+                    width
+                )
+            elseif kind == "rect" then
+                rasterPolyline(
+                    editable,
+                    roundedRectPoints(
+                        primitive.x,
+                        primitive.y,
+                        primitive.w,
+                        primitive.h,
+                        primitive.radius
+                    ),
+                    k,
+                    width
+                )
+            elseif kind == "disc" then
+                editable:DrawCircle(
+                    Vector2.new(primitive.cx * k, primitive.cy * k),
+                    math.max(1, math.floor(primitive.rx * k + 0.5)),
+                    ICON_WHITE,
+                    0,
+                    ICON_BLEND,
+                    ICON_AA
+                )
+            elseif kind == "fillrect" then
+                rasterFillRect(editable, primitive, k)
+            end
+        end
+        return editable, Content.fromObject(editable)
+    end)
+    if not ok or not image or not content then
+        ICON_RASTER_CACHE[key] = false
+        return nil
+    end
+    ICON_RASTER_CACHE[key] = content
+    ICON_RASTER_IMAGES[key] = image
+    return content
+end
+
 local function drawGeometry(holder, primitives, color, size)
     local k = size / 24
     local thickness = math.max(1, size * 0.09)
@@ -1684,6 +1901,18 @@ local function iconImage(parent, key, color, size, tint)
     local primitives = iconGeometry(key)
     local paint = tint == false and Color3.new(1, 1, 1) or (color or Color3.new(1, 1, 1))
     if primitives then
+        local content = buildRasterIcon(key, primitives)
+        if content then
+            new("ImageLabel", {
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Size = UDim2.fromScale(1, 1),
+                ImageContent = content,
+                ImageColor3 = paint,
+                ScaleType = Enum.ScaleType.Fit,
+            }, holder)
+            return holder
+        end
         drawGeometry(holder, primitives, paint, s)
     else
         iconPlaceholder(holder, paint, s)
@@ -3561,6 +3790,10 @@ function Window:_setWindowPosition(position)
     local maxY = math.max(0, viewport.Y - size.Y)
     local x = math.clamp(position.X, 0, maxX)
     local y = math.clamp(position.Y, 0, maxY)
+    -- Whole-pixel placement keeps the window's CanvasGroup from resampling its
+    -- contents at fractional offsets while dragging (thin strokes shimmer).
+    x = math.min(maxX, math.floor(x + 0.5))
+    y = math.min(maxY, math.floor(y + 0.5))
     self.Root.AnchorPoint = Vector2.new(0, 0)
     self.Root.Position = UDim2.fromOffset(x, y)
 end
@@ -3591,7 +3824,7 @@ function Window:_beginDrag()
         startPosition = Vector2.new(position.X, position.Y),
     }
     self.Root.AnchorPoint = Vector2.new(0, 0)
-    self.Root.Position = UDim2.fromOffset(position.X, position.Y)
+    self:_setWindowPosition(position)
     self:_dismissTooltip()
     self:_closeMenu()
     self:_closeSearch()
@@ -3776,8 +4009,8 @@ function Window:_hideAllDots()
     end
 end
 
--- Icons are Frames/UIStrokes converted from Lucide SVGs, so tinting means
--- BackgroundColor3/UIStroke.Color. ImageLabels stay supported for custom art.
+-- Generated icons are tinted ImageLabels (rasterized EditableImages) or, on
+-- clients without that API, Frames/UIStrokes; custom art is also an ImageLabel.
 function Window:_recolorIcon(holder, color, duration)
     if not holder then
         return

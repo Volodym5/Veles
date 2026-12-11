@@ -36,9 +36,10 @@ orphaned ScreenGui copies so reloads cannot stack two menus.
 
 The Lucide icons live in the GitHub repo as individual 24×24 SVGs
 (`icons/<name>.svg`). The first time an icon is drawn, the library downloads
-its SVG, flattens the geometry and builds the glyph from the same Frames and
-UIStrokes as the rest of the UI. Geometry is memoised in memory for the rest
-of the session; no sprite sheet or index is needed and no SVG is written.
+its SVG, flattens the geometry and rasterizes a white 96px glyph into an
+`EditableImage`; every use is a normal `ImageLabel` tinted with `ImageColor3`.
+The raster and its geometry are memoised in memory for the rest of the
+session; no sprite sheet or index is needed and no SVG is written.
 `icons/logo.png` is downloaded once, written to a content-hashed file
 and resolved through `getcustomasset` before it becomes the badge/header/footer
 image; if the executor has no file APIs the badge keeps its `VL` monogram.
@@ -224,12 +225,13 @@ end
   matched in any casing, with spaces, dashes or underscores: `Chevron Down`,
   `chevron_down`, `chevron-down`, `chevronDown` and `chevron` all hit the same
   icon, and a pasted `roblox.com/asset/?id=...` link is reduced to its id.
-- **Tinting.** Generated icons are Frames/UIStrokes, so they take the nav colour
-  through `BackgroundColor3`/`UIStroke.Color` and fade through the matching
-  transparency. Custom images are `ImageLabel`s: they keep their own colours by
-  default, and `Tint = true` (or the `VelesTint` attribute) makes them follow
-  the theme instead. `_recolorIcon` skips custom art tagged `VelesTint = false`,
-  while `_iconAlpha` still fades it.
+- **Tinting.** Generated icons are rasterized white images, so they take the nav
+  colour through `ImageColor3` and fade through `ImageTransparency`. On clients
+  without `EditableImage` they fall back to Frames/UIStrokes and use
+  `BackgroundColor3`/`UIStroke.Color`. Custom images are `ImageLabel`s: they keep
+  their own colours by default, and `Tint = true` (or the `VelesTint` attribute)
+  makes them follow the theme instead. `_recolorIcon` skips custom art tagged
+  `VelesTint = false`, while `_iconAlpha` still fades it.
 - Custom images use `ScaleType = Fit`, so a non-square logo keeps its aspect;
   generated SVGs scale from the original 24×24 box to the requested size.
 
@@ -857,21 +859,27 @@ The rest is layered translucent fill plus grain:
   repo stores each icon as its original 24×24 SVG (round caps/joins, 2/24
   stroke). On first use the library downloads `icons/<name>.svg`, parses the
   supported primitives (`line`, `circle`, `ellipse`, `rect`, `polyline`,
-  `polygon`, `path` including arcs and Béziers), flattens them under a
-  Ramer–Douglas–Peucker pass and draws the result with the same Frames and
-  UIStrokes as the rest of the UI. Geometry is memoised in memory per session;
-  no PNG sheet, cell index or `getcustomasset` round-trip is involved, so new
-  icons ship by adding an SVG to the repo. `Icons` uses an `__index` metatable,
-  so any catalog name is reachable directly (`Icons["arrow-right"]`) even when
-  this library predates it.
+  `polygon`, `path` including arcs and Béziers) and flattens them under a
+  Ramer–Douglas–Peucker pass. The geometry is then drawn once into a 96×96
+  `EditableImage` as a white glyph (parallel 1px anti-aliased lines plus round
+  caps/joins) and exposed through `Content.fromObject` as an `ImageLabel`
+  `ImageContent`, tinted per instance with `ImageColor3`. That keeps each icon a
+  real, engine-filtered image: it no longer shimmers when the window moves or
+  the surrounding `CanvasGroup` is resampled. The white raster is cached in
+  memory per icon, so all sizes and tints share one image; nothing is written to
+  disk, no sprite sheet or cell index is involved, and new icons ship by adding
+  an SVG to the repo. If `EditableImage`/`ImageContent` is unavailable, the
+  library falls back to the same geometry drawn as Frames and UIStrokes.
+  `Icons` uses an `__index` metatable, so any catalog name is reachable directly
+  (`Icons["arrow-right"]`) even when this library predates it.
   `Icons.build(parent, spec, color, size)` resolves a name (with aliases and
   space/underscore tolerance), a Roblox asset id/URL, a local image file, a
   table (`{ Image, Tint }` / `{ Key }`) or a builder function, and returns the
   same transparent holder the old builders did. Generated glyphs tint through
-  `BackgroundColor3`/`UIStroke.Color` and fade through `BackgroundTransparency`;
-  custom artwork stays an `ImageLabel` with `ScaleType = Fit` and keeps its own
-  colours unless `Tint = true`. `_recolorIcon` skips custom art tagged
-  `VelesTint = false`; `_iconAlpha` still fades it. The sidebar calls
+  `ImageColor3` and fade through `ImageTransparency`; custom artwork stays an
+  `ImageLabel` with `ScaleType = Fit` and keeps its own colours unless
+  `Tint = true`. `_recolorIcon` skips custom art tagged `VelesTint = false`;
+  `_iconAlpha` still fades it. The sidebar calls
   `Icons.build(iconHolder, tab.Icon, ...)`, so any accepted `Icon` form works
   without touching the library. `blocks` (stacked modules) is used for the
   Extensions tab; `Icons.puzzle` remains as an alias. The small marks are the
@@ -890,7 +898,9 @@ The rest is layered translucent fill plus grain:
   lands 58px above the cursor. `Root.Position` sits 58px lower than
   `AbsolutePosition`, so drag/clamp math uses `_windowPosition()` (built from
   `Position` + `AnchorPoint` + `AbsoluteSize`) instead of copying
-  `AbsolutePosition` back.
+  `AbsolutePosition` back. `_setWindowPosition()` also rounds the final
+  top-left to whole pixels, so the window's `CanvasGroup`s are not resampled
+  at fractional offsets while dragging.
 
 ## Verification
 
@@ -1002,10 +1012,11 @@ screenshots, not judged by eye alone.
   re-samples every frame and the fill width matches the cursor fraction exactly;
   programmatic sets glide on `Slide` and an immediate drag cancels the tween.
 - **Icons** — every tab glyph is real Lucide artwork fetched as an SVG and
-  converted to Frames/UIStrokes at runtime; the active crosshair reads deep blue
-  while muted rows stay `TextMuted`, and zoomed 12–18px captures show smooth
-  curves and round caps. Geometry is cached in memory per name, so the second
-  draw performs no HTTP request.
+  rasterized to a 96px `EditableImage` at runtime, then rendered as a tinted
+  `ImageLabel`; the active crosshair reads deep blue while muted rows stay
+  `TextMuted`, and zoomed 12–18px captures show smooth curves and round caps.
+  The raster is cached in memory per name, so the second draw performs no HTTP
+  request and no redraw.
 - **Unload** — `Window:Destroy()` clears the ScreenGui and `getgenv()`; the
   `VelesUIPlate` and `VelesUIBlur` are destroyed and the saved quality level
   is restored.
