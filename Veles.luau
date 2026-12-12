@@ -132,6 +132,10 @@ local SIDEBAR_W = 213
 local TOPBAR_H = 68
 local PAGE_H = DESIGN_H - TOPBAR_H - 16
 local PAGE_W = DESIGN_W - SIDEBAR_W
+-- Page motion is expressed as a fraction of the page width so the tween writes
+-- fractional positions. UDim2 offsets are integer pixels; tweening them made
+-- the transition step one pixel at a time and read as linear.
+local PAGE_SLIDE = 20 / PAGE_W
 local COLUMN_WIDTHS = { 368, 368 }
 local COLUMN_W = COLUMN_WIDTHS[1]
 
@@ -183,7 +187,7 @@ local ANIM = {
     Slide = 0.24,
     Open = 0.24,
     Close = 0.20,
-    Page = 0.18,
+    Page = 0.20,
     Stagger = 0.035,
 }
 
@@ -2846,15 +2850,15 @@ end
 
 -- Shared motion entry point. Pass an ANIM name ("Hover", "Page", ...) or a
 -- numeric duration. Ease-out only, so nothing overshoots. Short feedback uses
--- Cubic; page swaps and sliders use Sine (the gentlest curve, so the travel
--- reads as a glide instead of a snap with a long tail); everything else uses
--- Quint.
+-- Cubic; page swaps use Quint for a pronounced fast-then-settle glide; sliders
+-- use Sine (the gentlest curve, so travel reads as a smooth sweep); everything
+-- else uses Quint.
 function Window:_anim(obj, properties, kind)
     local duration = type(kind) == "number" and kind or (ANIM[kind or "Hover"] or ANIM.Hover)
     local style = Enum.EasingStyle.Quint
     if kind == "Hover" then
         style = Enum.EasingStyle.Cubic
-    elseif kind == "Slide" or kind == "Page" then
+    elseif kind == "Slide" then
         style = Enum.EasingStyle.Sine
     end
     self:_tween(obj, TweenInfo.new(duration, style, Enum.EasingDirection.Out), properties)
@@ -4628,15 +4632,16 @@ function Window:SelectTab(target)
             page.ZIndex = 4
             if self.Animations and previous and previous ~= target then
                 -- One page animates, not two. The old page is hidden in this
-                -- same frame, so there is no ghosted cross-fade: the new page
-                -- fades in from 35% while gliding the last 14px, both on the
-                -- same 0.18s Sine curve.
+                -- same frame, so there is no ghosted cross-fade. The page is
+                -- positioned with *scale*, not offset: UDim2 offsets are
+                -- integer pixels, so tweening an offset made every frame a
+                -- 1px step and flattened the easing into a fake linear move.
+                -- Scale preserves fractional positions, so Quint's
+                -- fast-then-settle curve is actually visible.
                 page.GroupTransparency = 0.35
-                page.Position = UDim2.fromOffset(14, 0)
-                self:_anim(page, {
-                    GroupTransparency = 0,
-                    Position = UDim2.fromOffset(0, 0),
-                }, "Page")
+                page.Position = UDim2.fromScale(PAGE_SLIDE, 0)
+                self:_anim(page, { Position = UDim2.fromScale(0, 0) }, "Page")
+                self:_anim(page, { GroupTransparency = 0 }, 0.14)
             else
                 page.GroupTransparency = 0
                 page.Position = UDim2.fromOffset(0, 0)

@@ -51,8 +51,10 @@ loaded through `getcustomasset`. There is no prebuilt sheet or icon index.
 
 ## Tabs and subtabs
 
-Pages switch with a single 0.18s Sine move: the new page fades from 35% while
-gliding 14px into place, and the old page is hidden immediately (no cross-fade).
+Pages switch with a single 0.20s move: the new page fades from 35% over 0.14s
+while gliding 20px on a Quint ease-out, and the old page is hidden immediately
+(no cross-fade). The glide is written with scale-based positions so it moves in
+fractional pixels and the curve is visible instead of stepping 1px per frame.
 Subtab rows and their icons are built during setup and hidden until the parent
 tab is open, so expanding a tab only repositions rows — the first Visuals or
 Inventory open does no network, raster or row-rebuild work.

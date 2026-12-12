@@ -593,9 +593,9 @@ opening a dropdown adds an accent focus ring by recolouring the control's shared
 One shared vocabulary lives at the top of the file as `ANIM` and every control
 goes through `Window:_anim(object, properties, kind)`, which uses Quint ease-out
 by default, Cubic for `Hover` (so feedback lands inside the gesture), and Sine
-for `Slide`/`Page` (the gentlest curve, so travel reads as a glide rather than a
-snap with a long tail). No bounce, no elastic, no back. Ease-out only; nothing
-idles.
+for `Slide` (the gentlest curve, so slider travel reads as a smooth sweep).
+Page swaps use Quint for a pronounced fast-then-settle glide. No bounce, no
+elastic, no back. Ease-out only; nothing idles.
 
 **No control ever animates its size.** Growing a thumb on hover or shrinking a
 knob on press is a resize, and any resize reads as a bounce even when the tween
@@ -609,7 +609,7 @@ nav highlight (its box follows a uniform row).
 | `Slide` | 0.24s | slider fill + thumb on programmatic sets, nav indicator glide (Sine out) |
 | `Open` | 0.24s | window fade-in |
 | `Close` | 0.20s | window fade-out |
-| `Page` | 0.18s | page slide + fade on tab/subtab switches (Sine out) |
+| `Page` | 0.20s | page glide on tab/subtab switches (Quint out), 0.14s fade |
 | `Stagger` | 0.035s | per-card delay on reopen |
 
 - **Window** — a `CanvasGroup` named `Fade` holds the window. Show fades
@@ -622,12 +622,14 @@ nav highlight (its box follows a uniform row).
   The outgoing page is hidden in the same frame the swap happens, so there is no
   two-page cross-fade ghosting (two live `CanvasGroups` over the same area was
   the real cost, not tween length). The incoming page starts at
-  `GroupTransparency 0.35` and `+14px`, then both properties tween to their rest
-  values together over 0.18s on **Sine** ease-out — transparency and travel are
-  one coordinated move, so the card never sits half-faded waiting for a longer
-  slide. Hidden pages get `_stopTweens` before being hidden, so a stale tween
-  can't keep writing start values. The rail and scroll reset happen *before* the
-  tween starts, so a sidebar update can never eat the first frame of the slide.
+  `GroupTransparency 0.35` and `+20px`, fades to 0 over 0.14s, and glides to rest
+  over 0.20s on **Quint** ease-out. The glide is written as a **scale** position,
+  not an offset: `UDim2` offsets are integer pixels, so an offset tween stepped
+  1px at a time and made every curve read as linear. Scale interpolates
+  fractionally, so the fast-start/slow-settle curve is actually visible.
+  Hidden pages get `_stopTweens` before being hidden, so a stale tween can't
+  keep writing start values. The rail and scroll reset happen *before* the tween
+  starts, so a sidebar update can never eat the first frame of the slide.
 - **Sidebar** — the shared `NavHighlight` glides/resizes over `Slide`, so the
   indicator travels with the box. There is no accent spine and no label shift
   any more: the selected row is a white-7% glass pill (`NavActive` drawn at
@@ -995,11 +997,12 @@ screenshots, not judged by eye alone.
   `SelectTab("Visuals/World")` both resolve.
 - **Tab/subtab switching** — the first Visuals open takes under 1ms and reuses
   the same nav-row instances (subtab icons are fetched during injection); twelve
-  rapid switches measured 0.6–1.7ms each with exactly one page visible at the
-  end. Live page samples stepped `14 → 13 → 12 → 11 → 11 → 10 → 9 → 8 → 7 → 6 →
-  5 → 4 → 3 → 2 → 1 → 0` over ~0.15s while `GroupTransparency` fell `0.35 → 0`
-  on the same curve; a 12-switch run logged one 28ms frame (normal render
-  variance).
+  rapid switches measured 0.6–1.2ms each with exactly one page visible at the
+  end and a worst frame of 9.4ms (no frame over 25ms). The page glide samples
+  as fractional absolute positions — `694.50 → 691.23 → 688.78 → 686.30 →
+  684.17 → 682.37 → 680.64 → 679.56 … 674.50` — moving ~3.3px in the first 7ms
+  and under 0.2px in the last stretch, so the easing is real curve shape rather
+  than integer-pixel stepping.
 - **Tooltips** — the demo's Silent Aim, Field of View and Delay Shot rows carry
   `Tooltip` strings; hover delay is 0.4s, the panel is `#090A0C` with a
   hairline, and it dismisses on leave, focus loss, tab switch or hide.
