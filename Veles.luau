@@ -132,10 +132,10 @@ local SIDEBAR_W = 213
 local TOPBAR_H = 68
 local PAGE_H = DESIGN_H - TOPBAR_H - 16
 local PAGE_W = DESIGN_W - SIDEBAR_W
--- Page motion is expressed as a fraction of the page width so the tween writes
+-- Page motion is expressed as a fraction of the page height so the tween writes
 -- fractional positions. UDim2 offsets are integer pixels; tweening them made
 -- the transition step one pixel at a time and read as linear.
-local PAGE_SLIDE = 20 / PAGE_W
+local PAGE_LIFT = 10 / PAGE_H
 local COLUMN_WIDTHS = { 368, 368 }
 local COLUMN_W = COLUMN_WIDTHS[1]
 
@@ -187,7 +187,8 @@ local ANIM = {
     Slide = 0.24,
     Open = 0.24,
     Close = 0.20,
-    Page = 0.20,
+    Page = 0.16,
+    Nav = 0.18,
     Stagger = 0.035,
 }
 
@@ -2850,9 +2851,9 @@ end
 
 -- Shared motion entry point. Pass an ANIM name ("Hover", "Page", ...) or a
 -- numeric duration. Ease-out only, so nothing overshoots. Short feedback uses
--- Cubic; page swaps use Quint for a pronounced fast-then-settle glide; sliders
--- use Sine (the gentlest curve, so travel reads as a smooth sweep); everything
--- else uses Quint.
+-- Cubic; page swaps and sidebar reflows use Quart for a crisp fast-then-settle
+-- move; sliders use Sine (the gentlest curve, so travel reads as a smooth
+-- sweep); everything else uses Quint.
 function Window:_anim(obj, properties, kind)
     local duration = type(kind) == "number" and kind or (ANIM[kind or "Hover"] or ANIM.Hover)
     local style = Enum.EasingStyle.Quint
@@ -2860,6 +2861,8 @@ function Window:_anim(obj, properties, kind)
         style = Enum.EasingStyle.Cubic
     elseif kind == "Slide" then
         style = Enum.EasingStyle.Sine
+    elseif kind == "Page" or kind == "Nav" then
+        style = Enum.EasingStyle.Quart
     end
     self:_tween(obj, TweenInfo.new(duration, style, Enum.EasingDirection.Out), properties)
 end
@@ -4092,13 +4095,14 @@ function Window:_updateSidebar(animate)
         local entry = selected and self.NavRows[selected]
         if entry then
             highlight.Visible = true
+            local position = entry.TargetPosition or entry.Row.Position
             if animate and self.Animations then
                 self:_anim(highlight, {
-                    Position = entry.Row.Position,
+                    Position = position,
                     Size = entry.Row.Size,
-                }, "Slide")
+                }, "Nav")
             else
-                highlight.Position = entry.Row.Position
+                highlight.Position = position
                 highlight.Size = entry.Row.Size
             end
         else
@@ -4157,7 +4161,8 @@ function Window:_scrollNavTo(preferredY)
     end
     local target = preferredY or nav.CanvasPosition.Y
     if entry then
-        local top = entry.Row.Position.Y.Offset
+        local position = entry.TargetPosition or entry.Row.Position
+        local top = position.Y.Offset
         local bottom = top + entry.Row.Size.Y.Offset
         local margin = 8
         if top - margin < target then
@@ -4170,32 +4175,81 @@ function Window:_scrollNavTo(preferredY)
 end
 
 -- Positions every nav row for the currently open group. Rows exist for all
--- tabs and subtabs; only the open tab's subtab rows are visible, so switching
--- groups is a handful of property writes instead of a full rebuild.
-function Window:_layoutSidebar()
+-- tabs and subtabs; only the open tab's subtab rows are visible. A tab switch
+-- animates the whole rail: headings and rows glide to their new Y, the old
+-- subtab block fades out as it collapses, and the new one fades in as the space
+-- opens underneath it.
+function Window:_layoutSidebar(animate)
     local selected = self.SelectedTab
     local openTab = selected and (selected.ParentTab or selected) or nil
+    local moving = animate and self.Animations
+
+    local function place(obj, target)
+        if obj.Position == target then
+            return
+        end
+        if moving then
+            self:_anim(obj, { Position = target }, "Nav")
+        else
+            obj.Position = target
+        end
+    end
+
     local y = 0
     for _, group in ipairs(self._NavGroups or {}) do
         local heading = self.NavHeadings[group.Name]
         if heading then
-            heading.Position = UDim2.fromOffset(26, y)
+            place(heading, UDim2.fromOffset(26, y))
         end
         y += 21
         for _, tab in ipairs(group.Tabs) do
             local entry = self.NavRows[tab]
             if entry then
-                entry.Row.Position = UDim2.fromOffset(NAV_ROW_X, y)
+                local target = UDim2.fromOffset(NAV_ROW_X, y)
+                entry.TargetPosition = target
+                place(entry.Row, target)
             end
             y += NAV_ROW_H + NAV_ROW_GAP
             local expanded = tab == openTab
             for _, sub in ipairs(tab.SubTabs or {}) do
                 local subEntry = self.NavRows[sub]
                 if subEntry then
-                    subEntry.Row.Visible = expanded
+                    local row = subEntry.Row
                     if expanded then
-                        subEntry.Row.Position = UDim2.fromOffset(NAV_ROW_X + SUBTAB_INDENT, y)
+                        local target = UDim2.fromOffset(NAV_ROW_X + SUBTAB_INDENT, y)
+                        subEntry.TargetPosition = target
+                        if not subEntry.Expanded or not row.Visible then
+                            subEntry.Expanded = true
+                            row.Visible = true
+                            if moving then
+                                -- Start clipped below the parent and faded
+                                -- out; the rows underneath are moving down at
+                                -- the same time, so nothing overlaps visibly.
+                                row.Position = UDim2.fromOffset(target.X.Offset, target.Y.Offset + 8)
+                                row.GroupTransparency = 1
+                                self:_anim(row, { GroupTransparency = 0 }, 0.12)
+                            else
+                                row.Position = target
+                                row.GroupTransparency = 0
+                            end
+                        end
+                        place(row, target)
                         y += SUBTAB_H + SUBTAB_GAP
+                    elseif subEntry.Expanded then
+                        subEntry.Expanded = false
+                        if moving then
+                            self:_anim(row, { GroupTransparency = 1 }, 0.07)
+                            task.delay(0.08, function()
+                                local current = self.SelectedTab and (self.SelectedTab.ParentTab or self.SelectedTab)
+                                if current ~= tab then
+                                    row.Visible = false
+                                    row.GroupTransparency = 0
+                                end
+                            end)
+                        else
+                            row.Visible = false
+                            row.GroupTransparency = 0
+                        end
                     end
                 end
             end
@@ -4234,7 +4288,7 @@ function Window:_buildSidebar()
     end
     local signature = table.concat(parts, ";")
     if signature == self.NavSignature and self.NavHighlight then
-        self:_layoutSidebar()
+        self:_layoutSidebar(true)
         self:_updateSidebar(true)
         self:_scrollNavTo()
         return
@@ -4363,18 +4417,30 @@ function Window:_buildSidebar()
                 for _, sub in ipairs(tab.SubTabs or {}) do
                     local subActive = sub == selected
                     local subDim = (not subActive) and sub.Dim
-                    local subRow = new("TextButton", {
-                        Name = "SubTab_" .. sub.Name,
+                    -- A per-row CanvasGroup lets the whole subtab fade as one
+                    -- unit while the rail reflows; text/icon colour tweens are
+                    -- untouched by the fade.
+                    local subWrap = new("CanvasGroup", {
+                        Name = "SubWrap_" .. sub.Name,
                         Position = UDim2.fromOffset(NAV_ROW_X + SUBTAB_INDENT, y),
                         Size = UDim2.fromOffset(NAV_ROW_W - SUBTAB_INDENT, SUBTAB_H),
+                        BackgroundTransparency = 1,
+                        BorderSizePixel = 0,
+                        Visible = false,
+                        GroupTransparency = 0,
+                        ZIndex = 5,
+                    }, nav)
+                    local subRow = new("TextButton", {
+                        Name = "SubTab_" .. sub.Name,
+                        Position = UDim2.fromOffset(0, 0),
+                        Size = UDim2.fromScale(1, 1),
                         BackgroundColor3 = Color3.new(1, 1, 1),
                         BackgroundTransparency = 1,
                         Text = "",
                         AutoButtonColor = false,
                         BorderSizePixel = 0,
-                        Visible = false,
                         ZIndex = 5,
-                    }, nav)
+                    }, subWrap)
                     corner(subRow, RADIUS_CONTROL)
 
                     subRow.MouseEnter:Connect(function()
@@ -4387,10 +4453,13 @@ function Window:_buildSidebar()
                     end)
 
                     local entry = {
-                        Row = subRow,
+                        Row = subWrap,
+                        Button = subRow,
                         IsSubTab = true,
                         ParentTab = tab,
                         Active = subActive,
+                        Expanded = false,
+                        TargetPosition = subWrap.Position,
                     }
 
                     if sub.Icon then
@@ -4440,7 +4509,7 @@ function Window:_buildSidebar()
         y += 28
     end
 
-    self:_layoutSidebar()
+    self:_layoutSidebar(false)
     self:_updateSidebar(previousRect ~= nil)
     self:_scrollNavTo(scrollY)
 end
@@ -4632,16 +4701,15 @@ function Window:SelectTab(target)
             page.ZIndex = 4
             if self.Animations and previous and previous ~= target then
                 -- One page animates, not two. The old page is hidden in this
-                -- same frame, so there is no ghosted cross-fade. The page is
-                -- positioned with *scale*, not offset: UDim2 offsets are
-                -- integer pixels, so tweening an offset made every frame a
-                -- 1px step and flattened the easing into a fake linear move.
-                -- Scale preserves fractional positions, so Quint's
-                -- fast-then-settle curve is actually visible.
-                page.GroupTransparency = 0.35
-                page.Position = UDim2.fromScale(PAGE_SLIDE, 0)
+                -- same frame, so there is no ghosted cross-fade. The page rises
+                -- 10px and fades in from half opacity: a short Quart settle
+                -- instead of a long horizontal glide. Position uses *scale*,
+                -- not offset — UDim2 offsets are integer pixels, so an offset
+                -- tween stepped 1px at a time and flattened the curve.
+                page.GroupTransparency = 0.5
+                page.Position = UDim2.fromScale(0, PAGE_LIFT)
                 self:_anim(page, { Position = UDim2.fromScale(0, 0) }, "Page")
-                self:_anim(page, { GroupTransparency = 0 }, 0.14)
+                self:_anim(page, { GroupTransparency = 0 }, 0.12)
             else
                 page.GroupTransparency = 0
                 page.Position = UDim2.fromOffset(0, 0)

@@ -592,10 +592,11 @@ opening a dropdown adds an accent focus ring by recolouring the control's shared
 
 One shared vocabulary lives at the top of the file as `ANIM` and every control
 goes through `Window:_anim(object, properties, kind)`, which uses Quint ease-out
-by default, Cubic for `Hover` (so feedback lands inside the gesture), and Sine
-for `Slide` (the gentlest curve, so slider travel reads as a smooth sweep).
-Page swaps use Quint for a pronounced fast-then-settle glide. No bounce, no
-elastic, no back. Ease-out only; nothing idles.
+by default, Cubic for `Hover` (so feedback lands inside the gesture), Sine for
+`Slide` (the gentlest curve, so slider travel reads as a smooth sweep), and
+Quart for `Page` and `Nav` (crisp fast-then-settle moves that finish before the
+eye starts waiting). No bounce, no elastic, no back. Ease-out only; nothing
+idles.
 
 **No control ever animates its size.** Growing a thumb on hover or shrinking a
 knob on press is a resize, and any resize reads as a bounce even when the tween
@@ -606,10 +607,11 @@ nav highlight (its box follows a uniform row).
 | Kind | Time | Used for |
 | --- | --- | --- |
 | `Hover` | 0.12s | row wash, tints, icon/arrow colour, dots, menus, toggle knob |
-| `Slide` | 0.24s | slider fill + thumb on programmatic sets, nav indicator glide (Sine out) |
+| `Slide` | 0.24s | slider fill + thumb on programmatic sets (Sine out) |
 | `Open` | 0.24s | window fade-in |
 | `Close` | 0.20s | window fade-out |
-| `Page` | 0.20s | page glide on tab/subtab switches (Quint out), 0.14s fade |
+| `Page` | 0.16s | page rise on tab/subtab switches (Quart out), 0.12s fade |
+| `Nav` | 0.18s | nav highlight glide, sidebar row/heading reflow (Quart out) |
 | `Stagger` | 0.035s | per-card delay on reopen |
 
 - **Window** — a `CanvasGroup` named `Fade` holds the window. Show fades
@@ -622,25 +624,32 @@ nav highlight (its box follows a uniform row).
   The outgoing page is hidden in the same frame the swap happens, so there is no
   two-page cross-fade ghosting (two live `CanvasGroups` over the same area was
   the real cost, not tween length). The incoming page starts at
-  `GroupTransparency 0.35` and `+20px`, fades to 0 over 0.14s, and glides to rest
-  over 0.20s on **Quint** ease-out. The glide is written as a **scale** position,
+  `GroupTransparency 0.5`, 10px low, fades to 0 over 0.12s, and rises to rest
+  over 0.16s on **Quart** ease-out. The move is written as a **scale** position,
   not an offset: `UDim2` offsets are integer pixels, so an offset tween stepped
   1px at a time and made every curve read as linear. Scale interpolates
   fractionally, so the fast-start/slow-settle curve is actually visible.
   Hidden pages get `_stopTweens` before being hidden, so a stale tween can't
   keep writing start values. The rail and scroll reset happen *before* the tween
-  starts, so a sidebar update can never eat the first frame of the slide.
-- **Sidebar** — the shared `NavHighlight` glides/resizes over `Slide`, so the
-  indicator travels with the box. There is no accent spine and no label shift
-  any more: the selected row is a white-7% glass pill (`NavActive` drawn at
-  `OVERLAY_SELECTED`) and the label swaps from `TextMuted` to `TextBright`
-  while the icon takes `AccentIcon` and the active subtab dot takes `Accent`.
-  Icons never move
-  or scale; only their colour tweens through `Window:_recolorIcon`. Subtabs reuse the same highlight (they are rows
-  in the same scrolling rail), so opening a subtab slides the pill from the
-  parent down into the nested row. Every subtab row (and its icon) is built
-  when the subtab is created and simply hidden while its parent is closed;
-  `Window:_layoutSidebar()` then only repositions rows and toggles visibility
+  starts, so a sidebar update can never eat the first frame of the move.
+- **Sidebar** — the shared `NavHighlight` glides and resizes over `Nav` (0.18s
+  Quart), so the indicator lands with a snap rather than a lazy float. Switching
+  groups also animates the rail itself: `_layoutSidebar(true)` glides headings
+  and top-level rows to their new Y on the same `Nav` timing while the closing
+  subtab block fades out over 0.07s and the opening one fades in over 0.12s.
+  Subtab rows are wrapped in per-row `CanvasGroups` so the fade applies to the
+  row, icon and text as one unit. `TargetPosition` records the pre-tween
+  destination on every row, so the highlight and the scroll target never chase a
+  row that is still moving.
+  There is no accent spine and no label shift any more: the selected row is a
+  white-7% glass pill (`NavActive` drawn at `OVERLAY_SELECTED`) and the label
+  swaps from `TextMuted` to `TextBright` while the icon takes `AccentIcon` and
+  the active subtab dot takes `Accent`. Icons never move or scale; only their
+  colour tweens through `Window:_recolorIcon`. Subtabs reuse the same highlight
+  (they are rows in the same scrolling rail), so opening a subtab slides the
+  pill from the parent down into the nested row. Every subtab row (and its icon)
+  is built when the subtab is created and simply hidden while its parent is
+  closed; `_layoutSidebar(animate)` only repositions rows and toggles visibility
   when the open group changes. Expanding a tab therefore does no HTTP, no
   rasterization and no row rebuild — the first Visuals/Inventory open is
   instant instead of rebuilding the whole rail.
@@ -998,11 +1007,15 @@ screenshots, not judged by eye alone.
 - **Tab/subtab switching** — the first Visuals open takes under 1ms and reuses
   the same nav-row instances (subtab icons are fetched during injection); twelve
   rapid switches measured 0.6–1.2ms each with exactly one page visible at the
-  end and a worst frame of 9.4ms (no frame over 25ms). The page glide samples
-  as fractional absolute positions — `694.50 → 691.23 → 688.78 → 686.30 →
-  684.17 → 682.37 → 680.64 → 679.56 … 674.50` — moving ~3.3px in the first 7ms
-  and under 0.2px in the last stretch, so the easing is real curve shape rather
-  than integer-pixel stepping.
+  end and a worst frame of 9.4ms (no frame over 25ms). The page rise samples as
+  fractional absolute positions — `177.50 → 175.44 → 174.44 → 173.04 → 172.01 →
+  171.24 → 170.47 → 169.76 → 169.24 → 168.81 … 167.50` — covering 6.3px in the
+  first 35ms and under 0.3px per frame over the last stretch, so the easing is a
+  real Quart curve rather than integer-pixel stepping. The rail reflow is real
+  motion too: the Misc row travels `260 → 273 → 279 → 288 → 294 → 299 → 304 →
+  309 → 313 → 316 → 319 → 321 → 323 → 324 → 325 → 326 → 327 → 328` over ~132ms,
+  and the closing subtab block fades `0 → 0.41 → 0.81 → 0.97 → 1.00` in ~70ms
+  before hiding.
 - **Tooltips** — the demo's Silent Aim, Field of View and Delay Shot rows carry
   `Tooltip` strings; hover delay is 0.4s, the panel is `#090A0C` with a
   hairline, and it dismisses on leave, focus loss, tab switch or hide.
