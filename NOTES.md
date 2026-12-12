@@ -51,12 +51,10 @@ local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym
 
 local Window = Veles:CreateWindow({
     Title = "Veles",
-    Subtitle = "Utility Suite",
     -- Logo = "", -- optional: override the default icons/logo.png
     Config = "Default",
     ConfigFolder = "Veles/configs",
     FooterTitle = "Veles",
-    FooterSubtitle = "Preferences",
     ToggleKey = Enum.KeyCode.RightShift,
     AutoSave = false,
 })
@@ -92,11 +90,11 @@ Window:SelectTab(rage) -- optional; the first tab is selected automatically
 
 | Option | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `Title` / `Subtitle` | string | `Veles` / `Utility Suite` | Header text |
+| `Title` | string | `Veles` | Header title |
 | `Logo` | string | `icons/logo.png` | Optional badge image (URL, asset id, local path, or short text); empty or omitted uses `icons/logo.png` |
 | `Config` | string | `Default` | Initial config name shown in the topbar |
 | `ConfigFolder` | string | — | Enables `SaveConfig` / `LoadConfig` |
-| `FooterTitle` / `FooterSubtitle` | string | `Veles` / `Preferences` | Footer button text |
+| `FooterTitle` | string | `Veles` | Footer button label |
 | `ToggleKey` | Enum.KeyCode | `RightShift` | Shows/hides the menu |
 | `AutoSave` | boolean | `false` | Save on control changes (debounced) |
 | `Scale` | number or `"fit"` | fit-to-viewport | `1` = design size; clamped ≥ 0.4 |
@@ -429,7 +427,7 @@ until the row is hovered.
 
 ## Menu settings
 
-Clicking the footer (`Veles / Preferences`) opens **Menu Settings**:
+Clicking the footer (`Veles`) opens **Menu Settings**:
 
 - Acrylic effects on/off
 - Animations on/off
@@ -611,7 +609,7 @@ nav highlight (its box follows a uniform row).
 | `Slide` | 0.24s | slider fill + thumb on programmatic sets, nav indicator glide (Sine out) |
 | `Open` | 0.24s | window fade-in |
 | `Close` | 0.20s | window fade-out |
-| `Page` | 0.26s | page slide on tab/subtab switches (Sine out) |
+| `Page` | 0.18s | page slide + fade on tab/subtab switches (Sine out) |
 | `Stagger` | 0.035s | per-card delay on reopen |
 
 - **Window** — a `CanvasGroup` named `Fade` holds the window. Show fades
@@ -620,15 +618,16 @@ nav highlight (its box follows a uniform row).
   root. There is deliberately no open/close zoom: scaling the whole panel
   resamples every label and is the largest resize in the UI. With no drop
   shadow on the window, the whole panel fades as one layer.
-- **Tabs** — each page is a `CanvasGroup`. The incoming page starts at
-  `GroupTransparency 0.3` (so the card area never flashes empty), fades to 0
-  over 0.16s and glides +18 → 0px over 0.26s on **Sine** ease-out, which keeps
-  the first frames from jumping most of the distance the way Quint did. The
-  outgoing page leaves quickly — 0.12s to transparency 1 and −4px — because a
-  slow cross-fade ghosts two pages. It is hidden just after its tween lands.
-  `TabToken` cancels stale fades. The rail and scroll reset happen *before* the
-  page tweens start, so a sidebar update can never eat the first frame of the
-  slide and make a 0.26s move read as a snap.
+- **Tabs** — each page is a `CanvasGroup`, but only one page ever animates.
+  The outgoing page is hidden in the same frame the swap happens, so there is no
+  two-page cross-fade ghosting (two live `CanvasGroups` over the same area was
+  the real cost, not tween length). The incoming page starts at
+  `GroupTransparency 0.35` and `+14px`, then both properties tween to their rest
+  values together over 0.18s on **Sine** ease-out — transparency and travel are
+  one coordinated move, so the card never sits half-faded waiting for a longer
+  slide. Hidden pages get `_stopTweens` before being hidden, so a stale tween
+  can't keep writing start values. The rail and scroll reset happen *before* the
+  tween starts, so a sidebar update can never eat the first frame of the slide.
 - **Sidebar** — the shared `NavHighlight` glides/resizes over `Slide`, so the
   indicator travels with the box. There is no accent spine and no label shift
   any more: the selected row is a white-7% glass pill (`NavActive` drawn at
@@ -994,12 +993,13 @@ screenshots, not judged by eye alone.
   selecting a parent opens its first subtab, the parent row stays lit, the pill
   lands on the nested row, and `GetTab("Visuals/Player")` /
   `SelectTab("Visuals/World")` both resolve.
-- **Tab/subtab switching** — the first Visuals open takes 1.5ms (was 17.4ms
-  when the rail rebuilt and fetched its subtab SVGs on click) and reuses the
-  same nav-row instances; twelve rapid switches measured 0.5–1.9ms each. Live
-  page `Position` samples stepped `18 → 16 → 13 → 11 → 9 → 7 → 6 → 4 → 3 → 2 →
-  1 → 0` over ~0.25s while `GroupTransparency` went `0.30 → 0` in the first
-  ~0.1s, and a 12-switch run logged one 27ms frame (normal render variance).
+- **Tab/subtab switching** — the first Visuals open takes under 1ms and reuses
+  the same nav-row instances (subtab icons are fetched during injection); twelve
+  rapid switches measured 0.6–1.7ms each with exactly one page visible at the
+  end. Live page samples stepped `14 → 13 → 12 → 11 → 11 → 10 → 9 → 8 → 7 → 6 →
+  5 → 4 → 3 → 2 → 1 → 0` over ~0.15s while `GroupTransparency` fell `0.35 → 0`
+  on the same curve; a 12-switch run logged one 28ms frame (normal render
+  variance).
 - **Tooltips** — the demo's Silent Aim, Field of View and Delay Shot rows carry
   `Tooltip` strings; hover delay is 0.4s, the panel is `#090A0C` with a
   hairline, and it dismisses on leave, focus loss, tab switch or hide.

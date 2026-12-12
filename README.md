@@ -26,7 +26,6 @@ local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym
 
 local Window = Veles:CreateWindow({
     Title = "Veles",
-    Subtitle = "Utility Suite",
     ConfigFolder = "Veles",
     ToggleKey = Enum.KeyCode.RightShift,
     Acrylic = true,
@@ -52,7 +51,8 @@ loaded through `getcustomasset`. There is no prebuilt sheet or icon index.
 
 ## Tabs and subtabs
 
-Pages switch with an 18px Sine glide over 0.26s and a short cross-fade. Subtab
-rows and their icons are built during setup and hidden until the parent tab is
-open, so expanding a tab only repositions rows — the first Visuals or Inventory
-open does no network, raster or row-rebuild work.
+Pages switch with a single 0.18s Sine move: the new page fades from 35% while
+gliding 14px into place, and the old page is hidden immediately (no cross-fade).
+Subtab rows and their icons are built during setup and hidden until the parent
+tab is open, so expanding a tab only repositions rows — the first Visuals or
+Inventory open does no network, raster or row-rebuild work.

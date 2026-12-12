@@ -8,7 +8,6 @@
         local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/Veles.luau"))()
         local Window = Veles:CreateWindow({
             Title = "Veles",
-            Subtitle = "Utility Suite",
             ConfigFolder = "Veles",
             ToggleKey = Enum.KeyCode.RightShift,
         })
@@ -106,8 +105,6 @@ local Theme = {
     TextMuted = C(139, 147, 156),    -- #8B939C
     TextDim = C(100, 109, 120),      -- #646D78
     ValueText = C(230, 234, 238),    -- value box text is primary
-    HeaderSub = C(107, 116, 126),
-    FooterSub = C(107, 116, 126),
     SectionLabel = C(79, 87, 98),    -- #4F5762
     GroupLabel = C(79, 87, 98),
     GroupLabelActive = C(79, 87, 98),
@@ -186,7 +183,7 @@ local ANIM = {
     Slide = 0.24,
     Open = 0.24,
     Close = 0.20,
-    Page = 0.26,
+    Page = 0.18,
     Stagger = 0.035,
 }
 
@@ -3429,14 +3426,9 @@ function Window.new(options)
 
     if options.ShowHeaderText ~= false then
         local headerTitle = label(self.Sidebar, options.Title or "Veles", 19, T.TextBright, FONT_MEDIUM)
-        headerTitle.Position = UDim2.fromOffset(66, 12)
+        headerTitle.Position = UDim2.fromOffset(66, 21)
         headerTitle.Size = UDim2.fromOffset(135, 24)
         headerTitle.ZIndex = 5
-
-        local headerSub = label(self.Sidebar, options.Subtitle or "Utility Suite", 11, T.HeaderSub, FONT)
-        headerSub.Position = UDim2.fromOffset(66, 38)
-        headerSub.Size = UDim2.fromOffset(132, 14)
-        headerSub.ZIndex = 5
     end
 
     self.NavFrame = new("ScrollingFrame", {
@@ -3486,13 +3478,9 @@ function Window.new(options)
     footerLogo.Position = UDim2.fromOffset(8, 9)
     footerLogo.ZIndex = 6
     local footerName = label(footer, options.FooterTitle or options.Title or "Veles", 16, T.TextBright, FONT_MEDIUM)
-    footerName.Position = UDim2.fromOffset(54, 6)
+    footerName.Position = UDim2.fromOffset(54, 16)
     footerName.Size = UDim2.fromOffset(116, 20)
     footerName.ZIndex = 6
-    local footerSub = label(footer, options.FooterSubtitle or "Preferences", 11, T.FooterSub, FONT)
-    footerSub.Position = UDim2.fromOffset(54, 26)
-    footerSub.Size = UDim2.fromOffset(100, 16)
-    footerSub.ZIndex = 6
     local footerChevron = chevron(footer, 11, T.TextMuted, "right", 1.6)
     footerChevron.Position = UDim2.fromOffset(178, 21)
     footerChevron.ZIndex = 6
@@ -4625,13 +4613,10 @@ function Window:SelectTab(target)
     self:_closeOptionPanel()
     local previous = self.SelectedTab
     self.SelectedTab = target
-    self.TabToken = (self.TabToken or 0) + 1
-    local token = self.TabToken
 
-    -- Do the rail and scroll work before the first tween starts. Starting a
-    -- 0.26s motion and then rebuilding the sidebar in the same frame hid most
-    -- of the travel behind the hitch, which is what made the swap read as a
-    -- snap.
+    -- Do the rail and scroll work before the first tween starts. Starting the
+    -- page motion and then rebuilding the sidebar in the same frame hid most
+    -- of the travel behind the hitch, which made the swap read as a snap.
     self.Page.CanvasSize = UDim2.fromOffset(0, math.max(target.CanvasHeight or PAGE_H, PAGE_H))
     self.Page.CanvasPosition = Vector2.zero
     self:_buildSidebar()
@@ -4642,34 +4627,24 @@ function Window:SelectTab(target)
             page.Visible = true
             page.ZIndex = 4
             if self.Animations and previous and previous ~= target then
-                -- A long, gentle glide. The content fade finishes sooner than
-                -- the slide so the incoming page is readable while it settles.
-                page.GroupTransparency = 0.3
-                page.Position = UDim2.fromOffset(18, 0)
-                self:_anim(page, { Position = UDim2.fromOffset(0, 0) }, "Page")
-                self:_anim(page, { GroupTransparency = 0 }, 0.16)
+                -- One page animates, not two. The old page is hidden in this
+                -- same frame, so there is no ghosted cross-fade: the new page
+                -- fades in from 35% while gliding the last 14px, both on the
+                -- same 0.18s Sine curve.
+                page.GroupTransparency = 0.35
+                page.Position = UDim2.fromOffset(14, 0)
+                self:_anim(page, {
+                    GroupTransparency = 0,
+                    Position = UDim2.fromOffset(0, 0),
+                }, "Page")
             else
                 page.GroupTransparency = 0
                 page.Position = UDim2.fromOffset(0, 0)
             end
-        elseif view == previous and self.Animations and previous ~= target then
-            -- The old page leaves quickly; a slow cross-fade ghosts two pages.
-            page.ZIndex = 3
-            self:_anim(page, {
-                GroupTransparency = 1,
-                Position = UDim2.fromOffset(-4, 0),
-            }, 0.12)
-            -- Hide just after the tween lands, otherwise the tween's last frame
-            -- writes the end values back over the reset.
-            task.delay(0.16, function()
-                if self.TabToken ~= token or self.SelectedTab == view then
-                    return
-                end
-                page.Visible = false
-                page.GroupTransparency = 0
-                page.Position = UDim2.fromOffset(0, 0)
-            end)
         else
+            -- Stop an in-flight page tween before hiding; otherwise it keeps
+            -- writing the old start values to a page that is no longer shown.
+            self:_stopTweens(page, { "GroupTransparency", "Position" })
             page.Visible = false
             page.GroupTransparency = 0
             page.Position = UDim2.fromOffset(0, 0)

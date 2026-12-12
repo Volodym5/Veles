@@ -12,12 +12,10 @@ local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym
 
 local Window = Veles:CreateWindow({
     Title = "Veles",
-    Subtitle = "Utility Suite",
     -- Logo = "", -- optional: override the library logo with an image URL, asset id, or short text
     Config = "Default",
     ConfigFolder = "Veles/configs",
     FooterTitle = "Veles",
-    FooterSubtitle = "Preferences",
     ToggleKey = Enum.KeyCode.RightShift,
     AutoSave = false,
     Acrylic = true,
