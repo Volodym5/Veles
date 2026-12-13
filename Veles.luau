@@ -583,13 +583,14 @@
                 local centered_x = (viewport.X * (1 - window_size.X.Scale) - window_size.X.Offset) / 2
                 local centered_y = (viewport.Y * (1 - window_size.Y.Scale) - window_size.Y.Offset) / 2
 
-                items[ "main" ] = library:create( "Frame" , {
+                items[ "main" ] = library:create( "CanvasGroup" , {
                     Parent = library[ "items" ];
                     Size = cfg.size;
                     Name = "\0";
                     Position = dim2(0, centered_x, 0, centered_y);
                     BorderColor3 = rgb(0, 0, 0);
                     BorderSizePixel = 0;
+                    GroupTransparency = 0;
                     BackgroundColor3 = rgb(14, 14, 16)
                 });
 
@@ -605,7 +606,7 @@
                     CornerRadius = dim(0, 10)
                 });
                 
-                library:create( "UIStroke" , {
+                items[ "window_stroke" ] = library:create( "UIStroke" , {
                     Color = rgb(23, 23, 29);
                     Parent = items[ "main" ];
                     ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -697,20 +698,56 @@
                 items[ "shadow" ] = library:create( "ImageLabel" , {
                     ImageColor3 = rgb(0, 0, 0);
                     ScaleType = Enum.ScaleType.Slice;
-                    Parent = items[ "main" ];
+
+                    -- The window is a CanvasGroup so the whole menu can fade;
+                    -- CanvasGroups clip children to their bounds, so the soft
+                    -- shadow lives beside the window and follows it. It starts
+                    -- hidden until the first sync, when AbsoluteSize is valid.
+                    Parent = library[ "items" ];
                     BorderColor3 = rgb(0, 0, 0);
                     Name = "\0";
                     BackgroundColor3 = rgb(255, 255, 255);
-                    Size = dim2(1, 75, 1, 75);
-                    AnchorPoint = vec2(0.5, 0.5);
+                    Size = dim2(0, 875, 0, 675);
+                    AnchorPoint = vec2(0, 0);
                     Image = "rbxassetid://112971167999062";
                     BackgroundTransparency = 1;
-                    Position = dim2(0.5, 0, 0.5, 0);
+                    Position = dim2(0, 0, 0, 0);
                     SliceScale = 0.75;
                     ZIndex = -100;
                     BorderSizePixel = 0;
+                    Visible = false;
                     SliceCenter = rect(vec2(112, 112), vec2(147, 147))
                 });
+
+                local function sync_menu_shadow()
+                    local main = items[ "main" ]
+                    local shadow = items[ "shadow" ]
+
+                    if not main.Parent then
+                        return
+                    end
+
+                    local size = main.AbsoluteSize
+
+                    if size.X <= 0 or size.Y <= 0 then
+                        return
+                    end
+
+                    -- Use Position, not AbsolutePosition: both objects share a
+                    -- parent, and AbsolutePosition subtracts the GUI inset even
+                    -- when the ScreenGui ignores it. UIScale anchors at the
+                    -- top-left, so Position is always the rendered corner.
+                    local position = main.Position
+
+                    shadow.Position = dim2(
+                        position.X.Scale, position.X.Offset - 37.5,
+                        position.Y.Scale, position.Y.Offset - 37.5
+                    )
+                    shadow.Size = dim_offset(size.X + 75, size.Y + 75)
+                    shadow.Visible = true
+                end
+
+                library:connection(run.RenderStepped, sync_menu_shadow)
                 
                 library:create( "UICorner" , {
                     Parent = items[ "shadow" ];
@@ -790,14 +827,21 @@
                 library:resizify(items[ "main" ])
             end 
 
-            -- Open/close motion. The window scales around its own center and
-            -- lifts into place while its shadow deepens, then sinks away on
-            -- close. Position and scale tweens share one TweenInfo so the
-            -- center stays fixed while the compensation terms decay.
+            -- Open/close motion. Opening scales the window up from 0.965 and
+            -- lifts it 24px while its shadow deepens. Closing never shrinks:
+            -- it sinks slightly while the whole window dissolves to fully
+            -- transparent, so the last visible frame is already invisible.
+            -- Position and scale share one TweenInfo, with a half-size
+            -- compensation term keeping the center fixed as it scales.
             local menu_open_scale = 0.965
             local menu_open_rise = 24
-            local menu_close_scale = 0.97
-            local menu_close_rise = 18
+            local menu_open_fade = 0.5
+            local menu_close_rise = 14
+            local menu_close_fade = 0.28
+            local menu_move_in = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            local menu_move_out = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            local menu_fade_in = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            local menu_fade_out = TweenInfo.new(menu_close_fade, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
             local function menu_unscaled_size()
                 local scale = items[ "scale" ].Scale
@@ -819,12 +863,18 @@
                 table.clear(menu_tweens)
             end
 
-            local function animate_menu(info, position, scale, shadow_transparency)
+            local function animate_menu(move_info, fade_info, position, scale, transparency, shadow_transparency)
                 cancel_menu_tweens()
 
-                menu_tweens[1] = tween_service:Create(items[ "main" ], info, {Position = position})
-                menu_tweens[2] = tween_service:Create(items[ "scale" ], info, {Scale = scale})
-                menu_tweens[3] = tween_service:Create(items[ "shadow" ], info, {ImageTransparency = shadow_transparency})
+                menu_tweens[1] = tween_service:Create(items[ "main" ], move_info, {Position = position})
+                menu_tweens[2] = tween_service:Create(items[ "scale" ], move_info, {Scale = scale})
+                menu_tweens[3] = tween_service:Create(items[ "main" ], fade_info, {GroupTransparency = transparency})
+                menu_tweens[4] = tween_service:Create(items[ "shadow" ], fade_info, {ImageTransparency = shadow_transparency})
+
+                -- A UIStroke on a CanvasGroup is rendered outside the group
+                -- composite, so GroupTransparency does not dim it. Fade it on
+                -- its own with the same curve so the outline never floats.
+                menu_tweens[5] = tween_service:Create(items[ "window_stroke" ], fade_info, {Transparency = transparency})
 
                 for _, tween in ipairs(menu_tweens) do
                     tween:Play()
@@ -832,31 +882,46 @@
             end
 
             local function open_menu(force)
+                -- Fresh state only when the window is actually reappearing.
+                -- Reopening mid-close keeps the current fade/scale so the
+                -- reversal is continuous.
                 if force or not library[ "items" ].Enabled then
-                    local start = menu_settle_position(menu_open_scale, menu_open_rise)
-
                     items[ "scale" ].Scale = menu_open_scale
-                    items[ "main" ].Position = start
-                    items[ "shadow" ].ImageTransparency = 0.65
+                    items[ "main" ].Position = menu_settle_position(menu_open_scale, menu_open_rise)
+                    items[ "main" ].GroupTransparency = menu_open_fade
+                    items[ "window_stroke" ].Transparency = menu_open_fade
+                    items[ "shadow" ].ImageTransparency = menu_open_fade + 0.2
                 end
 
                 library[ "items" ].Enabled = true
-                animate_menu(TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), menu_position, 1, 0)
+                animate_menu(menu_move_in, menu_fade_in, menu_position, 1, 0, 0)
             end
 
             local function close_menu(generation)
-                local target = menu_settle_position(menu_close_scale, menu_close_rise)
+                local target = menu_position + dim_offset(0, menu_close_rise)
 
-                animate_menu(TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), target, menu_close_scale, 0.55)
+                -- Scale relaxes to 1 (from a partial open) without ever
+                -- shrinking below it; the dissolve carries the dismissal.
+                animate_menu(menu_move_out, menu_fade_out, target, 1, 1, 1)
 
-                -- Disable only after the motion finishes; a newer toggle bumps
-                -- the generation and keeps the menu alive.
-                menu_tweens[1].Completed:Connect(function()
+                -- Disable only after the fade finishes, on a frame that is
+                -- already fully transparent. A newer toggle bumps the
+                -- generation and keeps the menu alive.
+                menu_tweens[4].Completed:Connect(function()
                     if generation == menu_generation and menu_hidden then
                         library[ "items" ].Enabled = false
-                        items[ "scale" ].Scale = 1
-                        items[ "main" ].Position = menu_position
-                        items[ "shadow" ].ImageTransparency = 0
+
+                        -- Deferred so the transparency tween cannot land its
+                        -- final 1 after this reset on the same frame.
+                        task.defer(function()
+                            if generation == menu_generation and menu_hidden then
+                                items[ "main" ].GroupTransparency = 0
+                                items[ "window_stroke" ].Transparency = 0
+                                items[ "scale" ].Scale = 1
+                                items[ "main" ].Position = menu_position
+                                items[ "shadow" ].ImageTransparency = 0
+                            end
+                        end)
                     end
                 end)
             end
