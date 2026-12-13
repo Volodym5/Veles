@@ -1712,7 +1712,7 @@ local function rasterFillRect(image, primitive, k)
     end
     -- A rounded rectangle is the union of a tall centre strip, two side strips
     -- and four corner discs; rectangle edges are not anti-aliased, but the
-    -- 96px art is downscaled at every UI size anyway.
+    -- 2x raster is downscaled at display time anyway.
     image:DrawRectangle(
         Vector2.new(x + r, y),
         Vector2.new(w - 2 * r, h),

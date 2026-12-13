@@ -40,7 +40,10 @@ library downloads its SVG, flattens the geometry and rasterizes a white glyph
 at 2× the display size into an `EditableImage`; every use is a normal
 `ImageLabel` tinted with `ImageColor3`. The raster and its geometry are
 memoised in memory for the rest of the session; no sprite sheet or index is
-needed and no SVG is written.
+needed and no SVG is written. A Roblox `Decal` is not an option here: it is a
+3D face texture, and an `ImageLabel` needs a Roblox-hosted asset id. Runtime
+Lucide SVGs have no asset id, so pre-uploading them would mean a hardcoded
+asset table or sheet; parsing and rasterizing keeps the catalog data-driven.
 `icons/logo.png` is downloaded once, written to a content-hashed file
 and resolved through `getcustomasset` before it becomes the badge/header/footer
 image; if the executor has no file APIs the badge keeps its `VL` monogram.
