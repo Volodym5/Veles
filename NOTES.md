@@ -168,9 +168,14 @@ plain control demo so there is a single source of truth for the menu accent.
   reserved at the bottom.
 - Rail rows are 35px tall, page subtab buttons 39px, with 7px padding.
 - The window uses `UICorner` radii of 7–9px and 1px hairlines.
-- Tabs and subtabs swap without a cross-fade: the old page is hidden in the
-  same frame, the new one starts at half transparency and fades in over 0.2s.
-  This avoids two live CanvasGroups producing ghosted text.
+- Tabs and subtabs swap at full opacity: the old page is hidden in the same
+  frame, then the new page rises 6px into place over 0.14s. There is no
+  GroupTransparency fade, because dimming a page over the near-black window
+  read as a bright -> dark -> bright flash. Only the incoming motion is
+  animated, so two live CanvasGroups never ghost the same text.
+- Tab switches animate the active page rather than the whole `tab_holder`, so
+  the rise stays inside the clipping area and never overlaps the subtab bar
+  or footer.
 - Popups (dropdowns, keybind mode menu, colorpicker) close when another opens
   or when the user clicks outside; `Library:close_element` owns that state.
 - Checkbox hover is color-only, so hover never moves rows below it.

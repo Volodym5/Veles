@@ -221,22 +221,21 @@
             return tween
         end
 
-        local group_fades = setmetatable({}, {__mode = "k"})
+        local rises = setmetatable({}, {__mode = "k"})
 
-        function library:fade(obj, target, time, easing_style, easing_direction)
-            local previous = group_fades[obj]
+        -- Tab switches must never dim their content: a GroupTransparency fade
+        -- over the near-black window reads as a bright -> dark -> bright
+        -- flash. Swap pages at full opacity and animate the position only.
+        function library:rise(obj, resting, distance, time)
+            local previous = rises[obj]
             if previous then
                 previous:Cancel()
             end
 
-            if time == 0 then
-                obj.GroupTransparency = target
-                group_fades[obj] = nil
-                return
-            end
+            obj.Position = resting + dim2(0, 0, 0, distance or 6)
 
-            local tween = tween_service:Create(obj, TweenInfo.new(time or 0.26, easing_style or Enum.EasingStyle.Quad, easing_direction or Enum.EasingDirection.InOut, 0, false, 0), {GroupTransparency = target})
-            group_fades[obj] = tween
+            local tween = tween_service:Create(obj, TweenInfo.new(time or 0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0), {Position = resting})
+            rises[obj] = tween
             tween:Play()
 
             return tween
@@ -556,9 +555,8 @@
                 Name = "\0";
                 Enabled = true;
 
-                -- Sibling is required: CanvasGroup GroupTransparency is ignored
-                -- when the ScreenGui uses ZIndexBehavior.Global, which made every
-                -- tab fade instant.
+                -- Sibling keeps z-ordering local to each parent so layered
+                -- elements inside the window sort against their own siblings.
                 ZIndexBehavior = Enum.ZIndexBehavior.Sibling;
                 IgnoreGuiInset = true;
             });
@@ -1396,7 +1394,6 @@
                                 old_page.Visible = false
                                 old_page.Parent = library[ "cache" ]
                                 old_page.ZIndex = 1
-                                old_page.GroupTransparency = 0
                             end 
                             
                             library:tween(data.text, {TextColor3 = rgb(255, 255, 255)})
@@ -1406,8 +1403,7 @@
                             data.page.ZIndex = 1
                             data.page.Visible = true
                             data.page.Parent = items[ "tab_holder" ]
-                            data.page.GroupTransparency = 0.5
-                            library:fade(data.page, 0, 0.2, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+                            library:rise(data.page, dim2(0, 0, 0, 0), 6, 0.14)
 
                             cfg.current_multi = data
 
@@ -1442,13 +1438,11 @@
                     old_holder.Visible = false
                     old_holder.Parent = library[ "cache" ]
                     old_holder.ZIndex = 1
-                    old_holder.GroupTransparency = 0
 
                     local old_multi = selected_tab[ 5 ]
                     old_multi.Visible = false
                     old_multi.Parent = library[ "cache" ]
                     old_multi.ZIndex = 1
-                    old_multi.GroupTransparency = 0
                 end
 
                 library:tween(items[ "button" ], {BackgroundTransparency = 0})
@@ -1458,14 +1452,16 @@
                 items[ "tab_holder" ].ZIndex = 1
                 items[ "tab_holder" ].Visible = true 
                 items[ "tab_holder" ].Parent = self.items[ "main" ]
-                items[ "tab_holder" ].GroupTransparency = 0.5
-                library:fade(items[ "tab_holder" ], 0, 0.2, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
 
                 items[ "multi_section_button_holder" ].ZIndex = 1
                 items[ "multi_section_button_holder" ].Visible = true 
                 items[ "multi_section_button_holder" ].Parent = self.items[ "multi_holder" ]
-                items[ "multi_section_button_holder" ].GroupTransparency = 0.5
-                library:fade(items[ "multi_section_button_holder" ], 0, 0.2, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+
+                -- The active page owns the motion so the rise stays inside the
+                -- clipping area instead of overlapping the subtab bar.
+                if cfg.current_multi then
+                    library:rise(cfg.current_multi.page, dim2(0, 0, 0, 0), 6, 0.14)
+                end
 
                 self.selected_tab = {
                     items[ "button" ];
