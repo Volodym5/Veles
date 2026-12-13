@@ -176,6 +176,13 @@ plain control demo so there is a single source of truth for the menu accent.
 - Tab switches animate the active page rather than the whole `tab_holder`, so
   the rise stays inside the clipping area and never overlaps the subtab bar
   or footer.
+- The window opens by scaling from `0.965` to `1` while rising 24px and
+  deepening its drop shadow (0.32s, Quint Out). Closing reverses it into a
+  smaller, lower state (0.18s, Quint Out); the ScreenGui is disabled only
+  after that tween completes. Position and scale share one TweenInfo, with a
+  half-size compensation term keeping the window's center fixed as it scales.
+  Interrupting a close with an open continues from the current state, so
+  rapid toggles do not jump.
 - Popups (dropdowns, keybind mode menu, colorpicker) close when another opens
   or when the user clicks outside; `Library:close_element` owns that state.
 - Checkbox hover is color-only, so hover never moves rows below it.

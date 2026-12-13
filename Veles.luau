@@ -570,7 +570,7 @@
             }); 
 
             local menu_position
-            local menu_tween
+            local menu_tweens = {}
             local menu_generation = 0
             local menu_hidden = false
 
@@ -594,8 +594,11 @@
                 });
 
                 menu_position = items[ "main" ].Position
-                items[ "main" ].Position = menu_position + dim_offset(0, 12)
-                library:tween(items[ "main" ], {Position = menu_position}, Enum.EasingStyle.Quint, 0.26, Enum.EasingDirection.Out)
+
+                items[ "scale" ] = library:create( "UIScale" , {
+                    Parent = items[ "main" ];
+                    Scale = 1;
+                });
 
                 library:create( "UICorner" , {
                     Parent = items[ "main" ];
@@ -787,6 +790,79 @@
                 library:resizify(items[ "main" ])
             end 
 
+            -- Open/close motion. The window scales around its own center and
+            -- lifts into place while its shadow deepens, then sinks away on
+            -- close. Position and scale tweens share one TweenInfo so the
+            -- center stays fixed while the compensation terms decay.
+            local menu_open_scale = 0.965
+            local menu_open_rise = 24
+            local menu_close_scale = 0.97
+            local menu_close_rise = 18
+
+            local function menu_unscaled_size()
+                local scale = items[ "scale" ].Scale
+                return items[ "main" ].AbsoluteSize.X / scale, items[ "main" ].AbsoluteSize.Y / scale
+            end
+
+            local function menu_settle_position(scale, rise)
+                local width, height = menu_unscaled_size()
+                return menu_position + dim_offset(
+                    width * (1 - scale) / 2,
+                    height * (1 - scale) / 2 + rise
+                )
+            end
+
+            local function cancel_menu_tweens()
+                for _, tween in ipairs(menu_tweens) do
+                    tween:Cancel()
+                end
+                table.clear(menu_tweens)
+            end
+
+            local function animate_menu(info, position, scale, shadow_transparency)
+                cancel_menu_tweens()
+
+                menu_tweens[1] = tween_service:Create(items[ "main" ], info, {Position = position})
+                menu_tweens[2] = tween_service:Create(items[ "scale" ], info, {Scale = scale})
+                menu_tweens[3] = tween_service:Create(items[ "shadow" ], info, {ImageTransparency = shadow_transparency})
+
+                for _, tween in ipairs(menu_tweens) do
+                    tween:Play()
+                end
+            end
+
+            local function open_menu(force)
+                if force or not library[ "items" ].Enabled then
+                    local start = menu_settle_position(menu_open_scale, menu_open_rise)
+
+                    items[ "scale" ].Scale = menu_open_scale
+                    items[ "main" ].Position = start
+                    items[ "shadow" ].ImageTransparency = 0.65
+                end
+
+                library[ "items" ].Enabled = true
+                animate_menu(TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), menu_position, 1, 0)
+            end
+
+            local function close_menu(generation)
+                local target = menu_settle_position(menu_close_scale, menu_close_rise)
+
+                animate_menu(TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), target, menu_close_scale, 0.55)
+
+                -- Disable only after the motion finishes; a newer toggle bumps
+                -- the generation and keeps the menu alive.
+                menu_tweens[1].Completed:Connect(function()
+                    if generation == menu_generation and menu_hidden then
+                        library[ "items" ].Enabled = false
+                        items[ "scale" ].Scale = 1
+                        items[ "main" ].Position = menu_position
+                        items[ "shadow" ].ImageTransparency = 0
+                    end
+                end)
+            end
+
+            open_menu(true)
+
             function cfg.toggle_menu(bool) 
                 if bool == not menu_hidden then 
                     return 
@@ -795,28 +871,13 @@
                 menu_generation += 1
                 local generation = menu_generation
 
-                if menu_tween then 
-                    menu_tween:Cancel()
-                    menu_tween = nil
-                end 
-
                 if bool then
                     menu_hidden = false
-                    library[ "items" ].Enabled = true
-
-                    items[ "main" ].Position = menu_position + dim_offset(0, 12)
-                    menu_tween = library:tween(items[ "main" ], {Position = menu_position}, Enum.EasingStyle.Quint, 0.2, Enum.EasingDirection.Out)
+                    open_menu(false)
                 else
                     menu_hidden = true
-
-                    local tween = library:tween(items[ "main" ], {Position = menu_position + dim_offset(0, 12)}, Enum.EasingStyle.Quint, 0.14, Enum.EasingDirection.In)
-                    menu_tween = tween
-
-                    tween.Completed:Connect(function()
-                        if generation == menu_generation and menu_hidden then
-                            library[ "items" ].Enabled = false
-                        end
-                    end)
+                    library:close_element()
+                    close_menu(generation)
                 end
             end 
 
