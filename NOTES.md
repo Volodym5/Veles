@@ -75,8 +75,11 @@ plain functions, so call them with a dot:
 Double-clicking a slider's value opens a compact editor: the field hugs its
 content (32–90px, growing as you type), the placeholder keeps the suffix
 (`90°`) so the unit is never lost, and the row name is tinted with the accent
-while focused. Focus loss applies the typed number, clamps it to `min`/`max`,
-and restores the name color; invalid text falls back to the current value.
+while focused. Focus is captured again shortly after the double-click, since
+capturing it directly inside the input event can leave the caret frozen until
+the mouse moves. Focus loss applies the typed number, clamps it to
+`min`/`max`, and restores the name color; invalid text falls back to the
+current value.
 
 Flags are written to `Library.flags[flag]` as the control changes. Missing
 `flag`s are generated with `Library:next_flag()`.

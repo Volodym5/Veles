@@ -2507,6 +2507,15 @@
                     items[ "name" ].TextColor3 = items[ "fill" ].BackgroundColor3
                     library:tween(items[ "value" ], {BackgroundTransparency = 0.25}, Enum.EasingStyle.Quad, 0.1)
                     items[ "value" ]:CaptureFocus()
+
+                    -- Focusing from inside the double-click event can leave
+                    -- the caret frozen until the next mouse move. Re-focus
+                    -- just after the event so the blink timer starts now.
+                    task.delay(0.05, function()
+                        if editing_value and items[ "value" ].TextEditable then
+                            items[ "value" ]:CaptureFocus()
+                        end
+                    end)
                 else
                     last_value_click = now
                 end
