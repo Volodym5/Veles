@@ -35,11 +35,12 @@ once; creating another one destroys the previous `VelesUI` and sweeps any
 orphaned ScreenGui copies so reloads cannot stack two menus.
 
 The Lucide icons live in the GitHub repo as individual 24×24 SVGs
-(`icons/<name>.svg`). The first time an icon is drawn, the library downloads
-its SVG, flattens the geometry and rasterizes a white 96px glyph into an
-`EditableImage`; every use is a normal `ImageLabel` tinted with `ImageColor3`.
-The raster and its geometry are memoised in memory for the rest of the
-session; no sprite sheet or index is needed and no SVG is written.
+(`icons/<name>.svg`). The first time an icon is drawn at a given size, the
+library downloads its SVG, flattens the geometry and rasterizes a white glyph
+at 2× the display size into an `EditableImage`; every use is a normal
+`ImageLabel` tinted with `ImageColor3`. The raster and its geometry are
+memoised in memory for the rest of the session; no sprite sheet or index is
+needed and no SVG is written.
 `icons/logo.png` is downloaded once, written to a content-hashed file
 and resolved through `getcustomasset` before it becomes the badge/header/footer
 image; if the executor has no file APIs the badge keeps its `VL` monogram.
@@ -881,18 +882,23 @@ The rest is layered translucent fill plus grain:
   stroke). On first use the library downloads `icons/<name>.svg`, parses the
   supported primitives (`line`, `circle`, `ellipse`, `rect`, `polyline`,
   `polygon`, `path` including arcs and Béziers) and flattens them under a
-  Ramer–Douglas–Peucker pass. The geometry is then drawn once into a 96×96
+  Ramer–Douglas–Peucker pass. The geometry is then drawn into an
   `EditableImage` as a white glyph (parallel 1px anti-aliased lines plus round
   caps/joins) and exposed through `Content.fromObject` as an `ImageLabel`
-  `ImageContent`, tinted per instance with `ImageColor3`. That keeps each icon a
-  real, engine-filtered image: it no longer shimmers when the window moves or
-  the surrounding `CanvasGroup` is resampled. The white raster is cached in
-  memory per icon, so all sizes and tints share one image; nothing is written to
-  disk, no sprite sheet or cell index is involved, and new icons ship by adding
-  an SVG to the repo. Subtab rows exist from setup (hidden until their parent
-  opens), so their SVGs are fetched and rasterized during injection rather than
-  during the first click. If `EditableImage`/`ImageContent` is unavailable, the
-  library falls back to the same geometry drawn as Frames and UIStrokes.
+  `ImageContent`, tinted per instance with `ImageColor3`. The raster is built at
+  **2× the display size** rather than one fixed 96px texture: `ImageLabel`
+  minification samples a 2×2 footprint, so a 96px glyph shown at 15–20px skipped
+  most of its texels and read as pixelated. At 2× the footprint maps one-to-one
+  and the anti-aliased stroke edges survive the downscale. That keeps each icon
+  a real, engine-filtered image: it no longer shimmers when the window moves or
+  the surrounding `CanvasGroup` is resampled. Rasters are cached in memory per
+  icon and raster size, so all uses of the same size share one image; nothing
+  is written to disk, no sprite sheet or cell index is involved, and new icons
+  ship by adding an SVG to the repo. Subtab rows exist from setup (hidden until
+  their parent opens), so their SVGs are fetched and rasterized during injection
+  rather than during the first click. If `EditableImage`/`ImageContent` is
+  unavailable, the library falls back to the same geometry drawn as Frames and
+  UIStrokes.
   `Icons` uses an `__index` metatable, so any catalog name is reachable directly
   (`Icons["arrow-right"]`) even when this library predates it.
   `Icons.build(parent, spec, color, size)` resolves a name (with aliases and
@@ -1047,11 +1053,11 @@ screenshots, not judged by eye alone.
   re-samples every frame and the fill width matches the cursor fraction exactly;
   programmatic sets glide on `Slide` and an immediate drag cancels the tween.
 - **Icons** — every tab glyph is real Lucide artwork fetched as an SVG and
-  rasterized to a 96px `EditableImage` at runtime, then rendered as a tinted
-  `ImageLabel`; the active crosshair reads deep blue while muted rows stay
-  `TextMuted`, and zoomed 12–18px captures show smooth curves and round caps.
-  The raster is cached in memory per name, so the second draw performs no HTTP
-  request and no redraw.
+  rasterized to a 2×-display-size `EditableImage` at runtime, then rendered as a
+  tinted `ImageLabel`; the active crosshair reads deep blue while muted rows
+  stay `TextMuted`, and zoomed 12–18px captures show smooth curves and round
+  caps. Rasters are cached in memory per name and size, so repeated draws
+  perform no HTTP request and no redraw.
 - **Unload** — `Window:Destroy()` clears the ScreenGui and `getgenv()`; the
   `VelesUIPlate` and `VelesUIBlur` are destroyed and the saved quality level
   is restored.

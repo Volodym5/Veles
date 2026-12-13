@@ -1595,13 +1595,16 @@ local function iconGeometry(key)
     return primitives
 end
 
--- Rasterized icons. A converted SVG is drawn once into an EditableImage at
--- 96px and then rendered as a normal ImageLabel, tinted per instance and
--- downscaled by the engine. That keeps the glyph a real image while the window
--- moves: dozens of subpixel Frames inside a moving CanvasGroup shimmer, a
--- single image does not. If the client lacks EditableImage/ImageContent the
--- frame geometry below is still used.
-local ICON_RASTER_SIZE = 96
+-- Rasterized icons. A converted SVG is drawn once into an EditableImage and
+-- then rendered as a normal ImageLabel, tinted per instance. The raster is
+-- built at 2x the display size, not at a fixed 96px: the engine downsamples
+-- ImageLabels with a 2x2 sample, so a 96px glyph shown at 15-20px skipped most
+-- of its texels and read as pixelated. At 2x the sample footprint fits the
+-- source and the anti-aliased stroke edges survive. If the client lacks
+-- EditableImage/ImageContent the frame geometry below is still used.
+local ICON_RASTER_SCALE = 2
+local ICON_RASTER_MIN = 20
+local ICON_RASTER_MAX = 192
 local ICON_RASTER_CACHE = {}
 local ICON_RASTER_IMAGES = {}
 local ICON_WHITE = Color3.new(1, 1, 1)
@@ -1750,16 +1753,22 @@ local function rasterFillRect(image, primitive, k)
     end
 end
 
-local function buildRasterIcon(key, primitives)
-    local cached = ICON_RASTER_CACHE[key]
+local function buildRasterIcon(key, primitives, displaySize)
+    local rasterSize = math.clamp(
+        math.ceil((displaySize or 18) * ICON_RASTER_SCALE),
+        ICON_RASTER_MIN,
+        ICON_RASTER_MAX
+    )
+    local cacheKey = key .. "@" .. rasterSize
+    local cached = ICON_RASTER_CACHE[cacheKey]
     if cached ~= nil then
         return cached or nil
     end
     local ok, image, content = pcall(function()
         local editable = game:GetService("AssetService"):CreateEditableImage({
-            Size = Vector2.new(ICON_RASTER_SIZE, ICON_RASTER_SIZE),
+            Size = Vector2.new(rasterSize, rasterSize),
         })
-        local k = ICON_RASTER_SIZE / 24
+        local k = rasterSize / 24
         local width = 2 * k
         for _, primitive in ipairs(primitives) do
             local kind = primitive.kind
@@ -1804,11 +1813,11 @@ local function buildRasterIcon(key, primitives)
         return editable, Content.fromObject(editable)
     end)
     if not ok or not image or not content then
-        ICON_RASTER_CACHE[key] = false
+        ICON_RASTER_CACHE[cacheKey] = false
         return nil
     end
-    ICON_RASTER_CACHE[key] = content
-    ICON_RASTER_IMAGES[key] = image
+    ICON_RASTER_CACHE[cacheKey] = content
+    ICON_RASTER_IMAGES[cacheKey] = image
     return content
 end
 
@@ -1903,7 +1912,7 @@ local function iconImage(parent, key, color, size, tint)
     local primitives = iconGeometry(key)
     local paint = tint == false and Color3.new(1, 1, 1) or (color or Color3.new(1, 1, 1))
     if primitives then
-        local content = buildRasterIcon(key, primitives)
+        local content = buildRasterIcon(key, primitives, s)
         if content then
             new("ImageLabel", {
                 BackgroundTransparency = 1,
@@ -1912,6 +1921,7 @@ local function iconImage(parent, key, color, size, tint)
                 ImageContent = content,
                 ImageColor3 = paint,
                 ScaleType = Enum.ScaleType.Fit,
+                ResampleMode = Enum.ResamplerMode.Default,
             }, holder)
             return holder
         end
