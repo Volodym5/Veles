@@ -176,18 +176,19 @@ plain control demo so there is a single source of truth for the menu accent.
 - Tab switches animate the active page rather than the whole `tab_holder`, so
   the rise stays inside the clipping area and never overlaps the subtab bar
   or footer.
-- The window is a `CanvasGroup` so it can dissolve as one piece. Opening scales
-  from `0.965` to `1` while rising 24px, clearing a 50% veil and deepening the
-  drop shadow (0.32s Quint Out motion, 0.22s fade). Closing never shrinks: the
-  window sinks 14px as it dissolves to fully transparent (0.2s motion, 0.28s
+- The window is a `CanvasGroup` so it can dissolve as one piece. It never
+  scales during open or close, so text keeps its final size and sharpness the
+  whole time. Opening lifts the window 24px into place while clearing a 50%
+  veil and deepening the drop shadow (0.32s Quint Out motion, 0.22s fade).
+  Closing sinks 14px as it dissolves to fully transparent (0.2s motion, 0.28s
   Quad Out fade), and the ScreenGui is disabled only after that fade completes,
   so the last visible frame is already invisible. A `UIStroke` on a CanvasGroup
   renders outside the group composite, so the window stroke's own
   `Transparency` is tweened on the same curve instead of relying on
   `GroupTransparency`. The drop shadow is a sibling of the window
   (CanvasGroups clip their children), synced to it every `RenderStepped`.
-  Interrupting a close with an open continues from the current fade and scale,
-  so rapid toggles do not jump.
+  Interrupting a close with an open continues from the current position and
+  fade, so rapid toggles do not jump.
 - Popups (dropdowns, keybind mode menu, colorpicker) close when another opens
   or when the user clicks outside; `Library:close_element` owns that state.
 - Checkbox hover is color-only, so hover never moves rows below it.
