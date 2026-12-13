@@ -16,7 +16,8 @@ Loading `Veles.luau`:
 
 1. Creates `getgenv().library` with `flags`, `config_flags`, `connections`,
    `notifications`, and a `milenium` working directory.
-2. Registers Inter Medium/SemiBold through the executor's file APIs.
+2. Registers Inter Medium/SemiBold from cached workspace files when present;
+   otherwise uses the engine's Gotham faces.
 3. Returns the library, which is also available as `getgenv().library`.
 
 `Library:window({...})` creates two ScreenGuis in `CoreGui` (`items` is the
@@ -25,7 +26,8 @@ at the library. Create one window at a time: the ScreenGui references are
 stored on the shared library table.
 
 `Window:unload_menu()` destroys both ScreenGuis, disconnects every connection
-tracked by `Library:connection`, and clears the module-local library.
+tracked by `Library:connection`, clears `getgenv().library` when it still
+points at this instance, and clears the module-local library.
 
 ## Window options
 
@@ -86,10 +88,13 @@ The Settings tab is mandatory and is created by the library, not the demo.
     `themes.preset.accent`.
   - **Menu Key** — `keybind`, flag `menu_key`, initial key `Delete`,
     `mode = "Toggle"`.
+  - **Unload UI** — `button`, flag `menu_unload`, appended after any custom
+    entries because it is destructive.
 
 `Window.settings` exposes the page, column, section, accent element, keybind
-element, and a `components` map (`menu_accent`, `menu_key`, plus any custom
-entry `id`/`flag`). `Library.current_window` points at the last window created.
+element, unload button, and a `components` map (`menu_accent`, `menu_key`,
+`menu_unload`, plus any custom entry `id`/`flag`). `Library.current_window`
+points at the last window created.
 
 ### Custom entries and matching
 
@@ -104,13 +109,15 @@ Built-ins match on `id` or `flag`:
 
 - `menu_accent`
 - `menu_key`
+- `menu_unload`
 
 An entry with one of those ids replaces the built-in in its slot. Unmatched
 entries are appended to the Menu section in order. With the entry-level
 `override = true` or the window-level `OverrideSettings = true`, an entry
-whose `name` matches `Menu Accent` or `Menu Key` also replaces the built-in.
-Replacement is positional: the custom entry is still created in the accent or
-keybind slot, and the built-in fallback is created only when the slot is empty.
+whose `name` matches `Menu Accent`, `Menu Key`, or `Unload UI` also replaces
+the built-in. Replacement is positional: the custom entry is still created in
+the accent, keybind, or unload slot, and the built-in fallback is created only
+when the slot is empty.
 
 `OverrideSettings` defaults to false, so name collisions alone never replace
 a built-in unless the developer opts in.
@@ -131,6 +138,15 @@ a built-in unless the developer opts in.
   the Settings keybind using `keybind.set(key)`.
 - The keybind callback feeds the bound key back into `set_toggle_key`, unless
   the call came from the sync path (`cfg._syncing_key`).
+
+### Unload behavior
+
+The built-in **Unload UI** button accepts an optional `callback`; its wrapper
+runs that callback first and then calls `Library:unload_menu()`. That destroys
+both ScreenGuis, disconnects tracked input connections, clears
+`getgenv().library` when it still points at this instance, and clears the
+module's library reference. The button sits after custom entries, so a
+destructive action never separates the accent and key rows.
 
 ## Theme
 
@@ -176,15 +192,20 @@ Configs tab. The demo does not create a Configs tab.
   the callback bails out and no Settings page is built.
 - Icons are caller-supplied Roblox image assets; the library does not resolve
   Lucide names itself.
-- Font registration depends on executor file APIs and the Inter files being
-  reachable at load time.
+- Font registration uses Inter files only when they already exist in the
+  executor workspace, validating the TTF header first; otherwise the library
+  falls back to Gotham. Startup never waits on a font download, because a
+  blocked GitHub request would hang the whole Luau VM.
 - The menu key is a single chord-less keybind, matching the rest of the
   library's keybind element.
 
 ## Verification (live, 1920×1080)
 
 - Settings tab appears last with the gear icon, Menu Accent swatch, Menu Key
-  showing `Delete`, and a custom `Streamer mode` toggle.
+  showing `Delete`, an `Unload UI` button, and a custom `Streamer mode`
+  toggle.
+- Clicking `Unload UI` removes both ScreenGuis, disconnects input handling,
+  and clears `getgenv().library`; the library can be injected again cleanly.
 - Default `Delete` toggles the menu; after rebinding to `F6`, `Delete` no
   longer toggles and `F6` does.
 - Click-to-bind shows `...`; pressing `Delete` restores `Delete`; pressing
@@ -193,6 +214,9 @@ Configs tab. The demo does not create a Configs tab.
 - Changing Menu Accent retints the logo underline, selected sidebar row,
   section icons, toggle fills, sliders, and footer accent.
 - Clicking outside the colorpicker closes it.
+- With the font cache deleted, the window still loads and uses Gotham instead
+  of blocking on a GitHub request; restoring the cached Inter files returns
+  the designed faces.
 - `OverrideSettings = true` replaces the built-in accent slot with a custom
   entry while keeping the default keybind and appending extras.
 - Both `Veles.luau` and `VelesDemo.luau` pass `luau-compile --only-parse`.

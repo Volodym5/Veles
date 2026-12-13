@@ -587,11 +587,4 @@ session:button({
     end,
 })
 
-session:button({
-    name = "Unload UI",
-    callback = function()
-        Library:unload_menu()
-    end,
-})
-
 notify("Veles", "Demo loaded. Delete toggles the menu; rebind it in Settings.")

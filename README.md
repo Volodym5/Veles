@@ -89,6 +89,7 @@ selected last in the sidebar:
 - **Menu Accent** — a colorpicker that recolors every accent-tinted control
 - **Menu Key** — a keybind that changes the menu toggle; click it, press a key,
   and Escape cancels the listen. The default is `Delete`.
+- **Unload UI** — a button that closes the menu and clears `getgenv().library`.
 - Any extra rows supplied through `Settings`.
 
 ```lua
@@ -113,13 +114,14 @@ window table.
 
 ### OverrideSettings
 
-Built-ins are matched by `id` (or `flag`): `menu_accent` and `menu_key`.
+Built-ins are matched by `id` (or `flag`): `menu_accent`, `menu_key`, and
+`menu_unload`.
 
 - `OverrideSettings = false` (default): custom entries with matching ids
   replace the built-ins; other entries are appended.
-- `OverrideSettings = true`: an entry whose `name` matches `Menu Accent` or
-  `Menu Key` also replaces that built-in, so the whole Settings page can be
-  rebuilt by the developer.
+- `OverrideSettings = true`: an entry whose `name` matches `Menu Accent`,
+  `Menu Key`, or `Unload UI` also replaces that built-in, so the whole
+  Settings page can be rebuilt by the developer.
 - An individual entry can set `override = true` to opt in while the global
   flag stays off.
 
@@ -133,9 +135,9 @@ local Window = Library:window({
 })
 ```
 
-Replacing the built-in keybind or colorpicker is intentional developer
-territory: the menu accent and menu key simply stop being managed by the
-Settings page. Unmatched `name`s are extras, never replacements.
+Replacing the built-in keybind, colorpicker, or unload button is intentional
+developer territory: that control simply stops being managed by the Settings
+page. Unmatched `name`s are extras, never replacements.
 
 ### Runtime handles
 
@@ -143,9 +145,11 @@ Settings page. Unmatched `name`s are extras, never replacements.
 local Window = Library.current_window -- last window created
 Window.settings.accent               -- Menu Accent colorpicker
 Window.settings.keybind              -- Menu Key keybind
+Window.settings.unload               -- Unload UI button
 Window.settings.components           -- id/flag -> element
 Window.set_toggle_key(Enum.KeyCode.F6)
 Window.toggle_menu(false)            -- hide
+Window:unload_menu()                 -- close and clear the library
 ```
 
 ## Tabs, columns, and subtabs
@@ -221,6 +225,8 @@ the executor's file APIs when available.
 ## Icons and fonts
 
 Tab, section, and settings icons are Roblox image assets: pass an
-`rbxassetid://...` URL (or any `Image` value) in `icon`. At startup the
-library downloads Inter Medium/SemiBold from the repository and registers
-them through the executor's file APIs.
+`rbxassetid://...` URL (or any `Image` value) in `icon`. To use Inter, copy
+`fonts/Inter_28pt-Medium.ttf` to the executor workspace as `Medium.ttf` and
+`fonts/Inter_28pt-SemiBold.ttf` as `SemiBold.ttf`. When those files are absent
+the library falls back to the engine's Gotham faces; it never performs a
+blocking font download.

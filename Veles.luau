@@ -154,9 +154,28 @@
     local notifications = library.notifications 
 
     local fonts = {}; do
-        function Register_Font(Name, Weight, Style, Asset)
-            if not isfile(Asset.Id) then
-                writefile(Asset.Id, Asset.Font)
+        -- The design uses Inter, but network access is not guaranteed: some
+        -- executors black-hole GitHub requests and a synchronous fetch would
+        -- hang startup. Use font files already in the executor workspace and
+        -- fall back to the engine's Gotham faces otherwise.
+        local function Register_Font(Name, Weight, Style, Id)
+            if not isfile(Id) then
+                return nil
+            end
+
+            local ok, data = pcall(readfile, Id)
+            if not ok or type(data) ~= "string" or #data < 4 then
+                return nil
+            end
+
+            -- Reject an HTML error page cached under a .ttf name.
+            if string.byte(data, 1) ~= 0 or string.byte(data, 2) ~= 1 then
+                return nil
+            end
+
+            local ok_asset, asset = pcall(getcustomasset, Id)
+            if not ok_asset then
+                return nil
             end
 
             if isfile(Name .. ".font") then
@@ -170,29 +189,25 @@
                         name = "Normal",
                         weight = Weight,
                         style = Style,
-                        assetId = getcustomasset(Asset.Id),
+                        assetId = asset,
                     },
                 },
             }
 
-            writefile(Name .. ".font", http_service:JSONEncode(Data))
+            local ok_write = pcall(writefile, Name .. ".font", http_service:JSONEncode(Data))
+            if not ok_write then
+                return nil
+            end
 
             return getcustomasset(Name .. ".font");
         end
-        
-        local Medium = Register_Font("Medium", 200, "Normal", {
-            Id = "Medium.ttf",
-            Font = game:HttpGet("https://github.com/Volodym5/Veles/blob/main/fonts/Inter_28pt-Medium.ttf"),
-        })
 
-        local SemiBold = Register_Font("SemiBold", 200, "Normal", {
-            Id = "SemiBold.ttf",
-            Font = game:HttpGet("https://github.com/Volodym5/Veles/blob/main/fonts/Inter_28pt-SemiBold.ttf"),
-        })
+        local Medium = Register_Font("Medium", 200, "Normal", "Medium.ttf")
+        local SemiBold = Register_Font("SemiBold", 200, "Normal", "SemiBold.ttf")
 
         fonts = {
-            small = Font.new(Medium, Enum.FontWeight.Regular, Enum.FontStyle.Normal);
-            font = Font.new(SemiBold, Enum.FontWeight.Regular, Enum.FontStyle.Normal);
+            small = Medium and Font.new(Medium, Enum.FontWeight.Regular, Enum.FontStyle.Normal) or Font.fromEnum(Enum.Font.Gotham);
+            font = SemiBold and Font.new(SemiBold, Enum.FontWeight.Regular, Enum.FontStyle.Normal) or Font.fromEnum(Enum.Font.GothamMedium);
         }
     end
 --
@@ -506,6 +521,10 @@
             for index, connection in library.connections do 
                 connection:Disconnect() 
                 connection = nil 
+            end
+
+            if getgenv().library == library then
+                getgenv().library = nil
             end
             
             library = nil 
@@ -868,12 +887,16 @@
 
                 local accent_entry
                 local key_entry
+                local unload_entry
                 for _, entry in ipairs(entries) do
                     if not accent_entry and overrides(entry, "menu_accent", "Menu Accent") then
                         accent_entry = entry
                     end
                     if not key_entry and overrides(entry, "menu_key", "Menu Key") then
                         key_entry = entry
+                    end
+                    if not unload_entry and overrides(entry, "menu_unload", "Unload UI") then
+                        unload_entry = entry
                     end
                 end
 
@@ -883,6 +906,7 @@
                     section = nil;
                     accent = nil;
                     keybind = nil;
+                    unload = nil;
                     components = {};
                     override = override_settings;
                 }
@@ -1003,6 +1027,16 @@
                                     end
                                 end
                             end
+                        elseif tag == "unload" and kind == "button" then
+                            options.name = options.name or options.Name or "Unload UI"
+
+                            local callback = options.callback or options.Callback
+                            options.callback = function()
+                                if callback then
+                                    callback()
+                                end
+                                library:unload_menu()
+                            end
                         end
 
                         local ok, created = pcall(method, section, options)
@@ -1050,7 +1084,7 @@
                     end
 
                     for _, entry in ipairs(entries) do
-                        if entry ~= accent_entry and entry ~= key_entry then
+                        if entry ~= accent_entry and entry ~= key_entry and entry ~= unload_entry then
                             local element = create(entry)
                             if element then
                                 local id = entry_id(entry)
@@ -1059,6 +1093,22 @@
                                 end
                             end
                         end
+                    end
+
+                    -- Unload stays last: it is destructive, so it sits below
+                    -- any developer rows instead of between the defaults.
+                    local unload = unload_entry and create(unload_entry, "unload") or nil
+                    if not unload then
+                        unload = create({
+                            type = "button";
+                            name = "Unload UI";
+                            flag = "menu_unload";
+                        }, "unload")
+                    end
+
+                    settings_ref.unload = unload
+                    if unload then
+                        settings_ref.components[ "menu_unload" ] = unload
                     end
                     end)
                     if not ok then
