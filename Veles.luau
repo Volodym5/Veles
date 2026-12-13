@@ -2436,12 +2436,13 @@
                     Parent = items[ "slider_object" ];
                     Name = "\0";
                     AnchorPoint = vec2(1, 0);
-                    Size = dim2(0, 90, 0, 16);
+                    Size = dim2(0, 0, 0, 16);
                     Position = dim2(1, -6, 0, 0);
                     BackgroundTransparency = 1;
                     TextXAlignment = Enum.TextXAlignment.Right;
                     BorderSizePixel = 0;
                     TextSize = 16;
+                    AutomaticSize = Enum.AutomaticSize.X;
                     BackgroundColor3 = rgb(33, 33, 35);
                     TextEditable = false;
                     ClearTextOnFocus = false;
@@ -2453,6 +2454,14 @@
                     Parent = items[ "value" ];
                     PaddingRight = dim(0, 5);
                     PaddingLeft = dim(0, 5)
+                });
+
+                -- Let the value hug its own text, capped at the old 90px
+                -- width, so the editing state never shows a mostly empty bar.
+                library:create( "UISizeConstraint" , {
+                    Parent = items[ "value" ];
+                    MinSize = vec2(32, 16);
+                    MaxSize = vec2(90, 16)
                 });
 
                 library:create( "UICorner" , {
@@ -2489,10 +2498,13 @@
                     last_value_click = 0
                     editing_value = true
 
-                    items[ "value" ].PlaceholderText = tostring(cfg.value)
+                    -- Keep the suffix visible while editing and tint the row
+                    -- name so the compact field is clearly tied to its slider.
+                    items[ "value" ].PlaceholderText = tostring(cfg.value) .. cfg.suffix
                     items[ "value" ].Text = ""
                     items[ "value" ].TextEditable = true
                     items[ "value" ].TextColor3 = rgb(245, 245, 245)
+                    items[ "name" ].TextColor3 = items[ "fill" ].BackgroundColor3
                     library:tween(items[ "value" ], {BackgroundTransparency = 0.25}, Enum.EasingStyle.Quad, 0.1)
                     items[ "value" ]:CaptureFocus()
                 else
@@ -2506,6 +2518,7 @@
                 editing_value = false
                 items[ "value" ].TextEditable = false
                 items[ "value" ].PlaceholderText = ""
+                items[ "name" ].TextColor3 = rgb(245, 245, 245)
                 library:tween(items[ "value" ], {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, 0.12)
 
                 local text = items[ "value" ].Text
