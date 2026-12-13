@@ -1,19 +1,18 @@
 # Veles UI
 
-A self-contained Roblox UI library: a near-black utility menu with layered
-white-on-glass surfaces, 1px hairlines, a blue state accent, and an optional
-UI-local acrylic blur that only affects the area behind the window.
+A self-contained Roblox menu library: a near-black utility window with a
+muted lavender accent, a left sidebar of icon tabs, two-column pages, layered
+subtabs, and a mandatory Settings tab for the menu accent and menu key.
 
 ## Files
 
-- `Veles.luau` — the library (single file; each icon SVG and the logo are fetched from GitHub at runtime, configs use executor file APIs)
-- `VelesDemo.luau` — a full Rage-page demo, plus Visuals and Inventory subtab examples
+- `Veles.luau` — the library; publishes `getgenv().library` and returns it
+- `VelesDemo.luau` — the demo: Rage, Visuals, Inventory, Interface, and Settings
 - `NOTES.md` — implementation notes and design decisions
-- `ui_visual_spec.md` — measured layout and material target
 
-## Quick start
+## Loading
 
-Inject the demo directly — it fetches the library and icons itself:
+Inject the demo (loads the library first, then the demo window):
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/VelesDemo.luau"))()
@@ -22,46 +21,206 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/V
 The library alone:
 
 ```lua
-local Veles = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/Veles.luau"))()
-
-local Window = Veles:CreateWindow({
-    Title = "Veles",
-    ConfigFolder = "Veles",
-    ToggleKey = Enum.KeyCode.RightShift,
-    Acrylic = true,
-})
-
-local Tab = Window:CreateTab({ Name = "Rage", Group = "AIMBOT", Icon = "crosshair" })
-local Main = Tab:CreateSection({ Name = "MAIN" })
-Main:CreateToggle({ Name = "Enabled", Flag = "enabled", Default = false })
-Window:Show()
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/Veles.luau"))()
 ```
 
-Toggle the menu with `RightShift` and drag it by the top bar. Run
-`VelesDemo.luau` for the complete example.
+`Veles.luau` publishes itself as `getgenv().library`, so either the returned
+value or `getgenv().library` can be used.
 
-## Icons
+## Minimal example
 
-Roblox `ImageLabel`s can only load Roblox asset ids or local files resolved with
-`getcustomasset`; they cannot take an HTTPS URL or an SVG. A `Decal` is a 3D
-surface texture, not a 2D UI element. The library therefore fetches each Lucide
-SVG on first use, parses its real path data, rasterizes it to a white glyph at
-twice the display size, and renders it as an `ImageLabel` tinted with
-`ImageColor3`. A fixed 96px texture is avoided: ImageLabels downsample with a
-2×2 sample, so a 96px glyph at 15px skipped most texels and looked pixelated,
-while 2× keeps the anti-aliased edges intact. Pre-uploading every icon would
-need a hardcoded asset table or sheet; the runtime route keeps the catalog
-data-driven. PNGs such as `icons/logo.png` are written to a local file and
-loaded through `getcustomasset`. There is no prebuilt sheet or icon index.
+```lua
+local Library = getgenv().library
+if not Library then
+    Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Volodym5/Veles/main/Veles.luau"))()
+end
 
-## Tabs and subtabs
+local Window = Library:window({
+    name = "Veles",
+    suffix = " UI",
+    gameInfo = "Your game",
+    size = UDim2.fromOffset(800, 600),
+})
 
-Pages switch with a single short move: the new page fades in from half
-transparency over 0.12s while rising 10px on a 0.16s Quart ease-out, and the old page is hidden
-immediately (no cross-fade). The move is written with scale-based positions so
-it travels in fractional pixels and the curve is visible instead of stepping
-1px per frame. Opening a tab also animates the rail: headings and rows glide to
-their new Y on the same 0.18s timing while the subtab block fades out and the
-new one fades in. Subtab rows and their icons are built during setup and hidden
-until the parent tab is open, so expanding a tab only tweens rows — the first
-Visuals or Inventory open does no network, raster or row-rebuild work.
+-- A tab owns one or more pages, named by `tabs`.
+local main, extras = Window:tab({
+    name = "Rage",
+    icon = "rbxassetid://83752373575368",
+    tabs = { "Main", "Extras" },
+})
+
+local column = main:column({})
+local section = column:section({
+    name = "Aimbot",
+    icon = "rbxassetid://83752373575368",
+})
+
+section:toggle({
+    name = "Enabled",
+    flag = "aim_enabled",
+    default = false,
+    callback = function(value)
+        print("enabled", value)
+    end,
+})
+
+section:slider({
+    name = "Field of View",
+    flag = "aim_fov",
+    min = 0,
+    max = 200,
+    default = 90,
+    suffix = "°",
+})
+
+-- toggle_menu(true) shows the menu; the library toggles it with Delete.
+Window.toggle_menu(true)
+```
+
+The menu is draggable by the window body, resizable from its edges, and is
+centered when created. `Delete` opens and closes it by default; rebind it in
+the Settings tab.
+
+## Settings tab
+
+Every window gets a **Settings** tab, added after the tabs you create and
+selected last in the sidebar:
+
+- **Menu Accent** — a colorpicker that recolors every accent-tinted control
+- **Menu Key** — a keybind that changes the menu toggle; click it, press a key,
+  and Escape cancels the listen. The default is `Delete`.
+- Any extra rows supplied through `Settings`.
+
+```lua
+local Window = Library:window({
+    name = "Veles",
+    Settings = {
+        {
+            type = "toggle",
+            name = "Streamer mode",
+            flag = "settings_streamer",
+            default = false,
+        },
+    },
+})
+```
+
+`Settings` is an array of section-element options. Each entry's `type` names
+the element (`toggle`, `slider`, `dropdown`, `textbox`, `keybind`,
+`colorpicker`, `button`, `label`, `list`); every other field is passed to that
+element. `Settings` may also be a function returning the array; it receives the
+window table.
+
+### OverrideSettings
+
+Built-ins are matched by `id` (or `flag`): `menu_accent` and `menu_key`.
+
+- `OverrideSettings = false` (default): custom entries with matching ids
+  replace the built-ins; other entries are appended.
+- `OverrideSettings = true`: an entry whose `name` matches `Menu Accent` or
+  `Menu Key` also replaces that built-in, so the whole Settings page can be
+  rebuilt by the developer.
+- An individual entry can set `override = true` to opt in while the global
+  flag stays off.
+
+```lua
+local Window = Library:window({
+    OverrideSettings = true,
+    Settings = {
+        { type = "label", name = "Menu Accent" }, -- replaces the colorpicker
+        { type = "slider", name = "Menu scale", min = 40, max = 100, default = 100 },
+    },
+})
+```
+
+Replacing the built-in keybind or colorpicker is intentional developer
+territory: the menu accent and menu key simply stop being managed by the
+Settings page. Unmatched `name`s are extras, never replacements.
+
+### Runtime handles
+
+```lua
+local Window = Library.current_window -- last window created
+Window.settings.accent               -- Menu Accent colorpicker
+Window.settings.keybind              -- Menu Key keybind
+Window.settings.components           -- id/flag -> element
+Window.set_toggle_key(Enum.KeyCode.F6)
+Window.toggle_menu(false)            -- hide
+```
+
+## Tabs, columns, and subtabs
+
+`Window:tab` returns one page per name in `tabs`:
+
+```lua
+local main, accuracy = Window:tab({
+    name = "Rage",
+    icon = "rbxassetid://121091323240554",
+    tabs = { "Main", "Accuracy" },
+    order = 10,          -- sidebar order; lower is higher
+    auto_select = true,   -- open this tab when nothing is selected
+})
+```
+
+A page has `column`, `section`, `sub_tab`, and the element methods below.
+Columns split a page horizontally; sections are cards inside a column.
+
+```lua
+local left  = main:column({})
+local right = main:column({})
+
+left:section({ name = "Aimbot", icon = "..." })
+right:section({ name = "Weapon", icon = "...", size = 0.8 })
+```
+
+`Window:seperator({ name = "Session" })` adds a rail heading between groups of
+tabs. `Window:unload_menu()` destroys the menu and disconnects the library's
+input connections.
+
+## Elements
+
+All elements accept `name` and most accept `flag` (auto-generated when
+omitted), `callback`, and `seperator`. Elements are stored in
+`Library.flags[flag]` (a boolean, number, string, table, or color record).
+
+| Method | Key options |
+| --- | --- |
+| `section:toggle` | `default`, `type = "toggle" / "checkbox"`, `callback(value)` |
+| `section:slider` | `min`, `max`, `default`, `interval`, `suffix`, `callback(value)` |
+| `section:dropdown` | `items`, `default`, `multi`, `width`, `callback(value)` |
+| `section:textbox` | `placeholder`, `default`, `visible`, `callback(text)` |
+| `section:keybind` | `key`, `mode = "Toggle" / "Hold" / "Always"`, `default`, `callback(active)` |
+| `section:colorpicker` | `color`, `alpha`, `callback(color, alpha)` |
+| `section:button` | `callback()` |
+| `section:label` | `info` |
+| `section:list` | `options`, `callback(option)`; `refresh_options(options)` to rebuild |
+
+Control objects expose type-specific plain functions. Call them with a dot,
+not a colon:
+
+```lua
+Library.flags.aim_enabled                    -- current value
+Window.settings.keybind.set(Enum.KeyCode.F6) -- rebind the menu key
+```
+
+## Themes and flags
+
+The default accent is `Color3.fromRGB(155, 150, 219)`. Any change applied
+through `Library:update_theme("accent", color)` retints every registered accent
+surface and updates the preset:
+
+```lua
+Library:update_theme("accent", Color3.fromRGB(96, 132, 255))
+```
+
+The Settings colorpicker calls this automatically. All flags live in
+`Library.flags`; config helpers (`Library:get_config`,
+`Library:load_config`, `Library:update_config_list`) serialize them through
+the executor's file APIs when available.
+
+## Icons and fonts
+
+Tab, section, and settings icons are Roblox image assets: pass an
+`rbxassetid://...` URL (or any `Image` value) in `icon`. At startup the
+library downloads Inter Medium/SemiBold from the repository and registers
+them through the executor's file APIs.
