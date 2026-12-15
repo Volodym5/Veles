@@ -12,6 +12,7 @@
     local debris = game:GetService("Debris")
     local tween_service = game:GetService("TweenService")
     local sound_service = game:GetService("SoundService")
+    local virtual_input = game:GetService("VirtualInputManager")
 
     local vec2 = Vector2.new
     local vec3 = Vector3.new
@@ -509,6 +510,12 @@
         end
 
         function library:unload_menu() 
+            library._unloading = true
+
+            if library[ "editor" ] then 
+                library[ "editor" ]:Destroy()
+            end
+
             if library[ "items" ] then 
                 library[ "items" ]:Destroy()
             end
@@ -2472,6 +2479,38 @@
 
             local last_value_click = 0
             local editing_value = false
+            local opening_value = false
+            local editing_origin
+
+            -- The window's nested CanvasGroups/ScrollingFrame keep a focused
+            -- TextBox caret from blinking on its own. Host the field in a
+            -- plain top-level ScreenGui while it is being edited.
+            local function editor_layer()
+                if not library[ "editor" ] or not library[ "editor" ].Parent then
+                    library[ "editor" ] = library:create( "ScreenGui" , {
+                        Parent = coregui;
+                        Name = "\0";
+                        Enabled = true;
+                        IgnoreGuiInset = true;
+                        ZIndexBehavior = Enum.ZIndexBehavior.Sibling;
+                        DisplayOrder = 10;
+                    });
+                end
+                return library[ "editor" ]
+            end
+
+            local function restore_value_field()
+                local origin = editing_origin
+                editing_origin = nil
+                if not origin then return end
+
+                local box = items[ "value" ]
+                box.AnchorPoint = origin.anchor
+                box.Position = origin.position
+                box.Size = origin.size
+                box.AutomaticSize = origin.automatic
+                box.Parent = origin.parent
+            end
 
             local function value_hover(hover)
                 if editing_value then return end
@@ -2490,6 +2529,7 @@
             end)
 
             items[ "value" ].InputBegan:Connect(function(input)
+                if editing_value then return end
                 if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
 
                 local now = os.clock()
@@ -2497,31 +2537,70 @@
                 if now - last_value_click <= 0.35 then
                     last_value_click = 0
                     editing_value = true
+                    opening_value = true
+
+                    local box = items[ "value" ]
+                    local abs_pos = box.AbsolutePosition
+                    local abs_size = box.AbsoluteSize
+
+                    editing_origin = {
+                        parent = box.Parent,
+                        anchor = box.AnchorPoint,
+                        position = box.Position,
+                        size = box.Size,
+                        automatic = box.AutomaticSize,
+                    }
 
                     -- Keep the suffix visible while editing and tint the row
                     -- name so the compact field is clearly tied to its slider.
-                    items[ "value" ].PlaceholderText = tostring(cfg.value) .. cfg.suffix
-                    items[ "value" ].Text = ""
-                    items[ "value" ].TextEditable = true
-                    items[ "value" ].TextColor3 = rgb(245, 245, 245)
+                    box.PlaceholderText = tostring(cfg.value) .. cfg.suffix
+                    box.Text = ""
+                    box.TextEditable = true
+                    box.TextColor3 = rgb(245, 245, 245)
                     items[ "name" ].TextColor3 = items[ "fill" ].BackgroundColor3
-                    library:tween(items[ "value" ], {BackgroundTransparency = 0.25}, Enum.EasingStyle.Quad, 0.1)
-                    items[ "value" ]:CaptureFocus()
+                    library:tween(box, {BackgroundTransparency = 0.25}, Enum.EasingStyle.Quad, 0.1)
+
+                    local layer = editor_layer()
+                    box.AnchorPoint = vec2(1, 0)
+                    box.Position = UDim2.fromOffset(abs_pos.X + abs_size.X, abs_pos.Y + gui_offset)
+                    box.Size = UDim2.fromOffset(abs_size.X, abs_size.Y)
+
+                    -- The first click already focused the field, so changing
+                    -- its parent fires FocusLost. Ignore that transient one;
+                    -- the deferred click below re-focuses it in the overlay.
+                    box.Parent = layer
+                    opening_value = false
+
+                    task.defer(function()
+                        -- Let the overlay's layout and hit-testing update first.
+                        task.wait(0.05)
+                        if not editing_value or box.Parent ~= layer then return end
+                        local pos, size = box.AbsolutePosition, box.AbsoluteSize
+                        local x = pos.X + size.X / 2
+                        local y = pos.Y + gui_offset + size.Y / 2
+                        virtual_input:SendMouseButtonEvent(x, y, 0, true, game, 0)
+                        virtual_input:SendMouseButtonEvent(x, y, 0, false, game, 0)
+                    end)
                 else
                     last_value_click = now
                 end
             end)
 
             items[ "value" ].FocusLost:Connect(function()
-                if not editing_value then return end
+                if not editing_value or opening_value then return end
+                if library._unloading then
+                    editing_value = false
+                    return
+                end
 
+                local text = items[ "value" ].Text
                 editing_value = false
                 items[ "value" ].TextEditable = false
                 items[ "value" ].PlaceholderText = ""
                 items[ "name" ].TextColor3 = rgb(245, 245, 245)
+                restore_value_field()
                 library:tween(items[ "value" ], {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, 0.12)
 
-                local text = items[ "value" ].Text
                 local typed = tonumber(text) or tonumber(string.match(text, "^%s*([%-+]?%d*%.?%d+)"))
 
                 if typed then

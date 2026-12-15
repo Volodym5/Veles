@@ -75,11 +75,17 @@ plain functions, so call them with a dot:
 Double-clicking a slider's value opens a compact editor: the field hugs its
 content (32–90px, growing as you type), the placeholder keeps the suffix
 (`90°`) so the unit is never lost, and the row name is tinted with the accent
-while focused. The caret is intentionally left static: re-focusing after the
-double-click makes it blink only while the mouse moves, so the editor keeps
-the solid caret instead. Focus loss applies the typed number, clamps it to
-`min`/`max`, and restores the name color; invalid text falls back to the
-current value.
+while focused. The caret blinks on its own while editing. Because a focused
+TextBox inside the window's nested CanvasGroups/ScrollingFrame freezes its
+caret, the live field is reparented to a plain top-level ScreenGui at the same
+on-screen position for the duration of the edit and focused with a deferred
+synthetic click (the `InputBegan` handler ignores clicks while
+`editing_value` is set, and the `FocusLost` fired by moving the already
+focused field is ignored while `opening_value` is set). Focus loss applies the
+typed number, clamps it to `min`/`max`, restores the field to its row and
+original geometry, restores the name color, and falls back to the current
+value for invalid text. The editor ScreenGui is destroyed with the menu in
+`Library:unload_menu()`.
 
 Flags are written to `Library.flags[flag]` as the control changes. Missing
 `flag`s are generated with `Library:next_flag()`.
@@ -247,3 +253,7 @@ Configs tab. The demo does not create a Configs tab.
 - `OverrideSettings = true` replaces the built-in accent slot with a custom
   entry while keeping the default keybind and appending extras.
 - Both `Veles.luau` and `VelesDemo.luau` pass `luau-compile --only-parse`.
+- Double-clicking a slider value opens the overlay editor focused; its caret
+  alternates while the mouse is idle, focus loss applies and clamps the typed
+  value (invalid text keeps the previous value) and restores the field to its
+  row, and unloading while editing removes the editor ScreenGui cleanly.
