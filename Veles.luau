@@ -486,6 +486,26 @@
             return connection 
         end
 
+        -- True when the pointer is inside the visible menu window. Mouse
+        -- key binds check this so clicking window chrome or a non-interactive
+        -- label does not count as a click in the 3D world.
+        function library:mouse_over_menu()
+            local screen = library[ "items" ]
+            local window = library.current_window
+            local main = window and window.items and window.items[ "main" ]
+
+            if not screen or not screen.Enabled or not main or not main.Parent then
+                return false
+            end
+
+            local pointer = uis:GetMouseLocation()
+            local position = main.AbsolutePosition + vec2(0, gui_offset)
+            local size = main.AbsoluteSize
+
+            return pointer.X >= position.X and pointer.X <= position.X + size.X
+                and pointer.Y >= position.Y and pointer.Y <= position.Y + size.Y
+        end
+
         function library:close_element(new_path) 
             local open_element = library.current_open
 
@@ -1033,7 +1053,7 @@
                     end
                 end
 
-                library:connection(uis.InputBegan, function(input)
+                library:connection(uis.InputBegan, function(input, game_event)
                     if library.binding_key then
                         return
                     end
@@ -1042,10 +1062,26 @@
                         return
                     end
 
-                    local selected = input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode or input.UserInputType
-                    if selected == cfg.toggle_key then
-                        cfg.toggle_menu(menu_hidden)
+                    local is_keyboard = input.UserInputType == Enum.UserInputType.Keyboard
+                    local selected = is_keyboard and input.KeyCode or input.UserInputType
+                    if selected ~= cfg.toggle_key then
+                        return
                     end
+
+                    if not is_keyboard then
+                        -- Mouse menu bindings: ignore clicks consumed by any
+                        -- GUI, and clicks inside the open window, so using the
+                        -- menu can never toggle it shut.
+                        if game_event then
+                            return
+                        end
+
+                        if not menu_hidden and library:mouse_over_menu() then
+                            return
+                        end
+                    end
+
+                    cfg.toggle_menu(menu_hidden)
                 end)
 
                 task.defer(function()
@@ -3179,12 +3215,28 @@
                 callback = options.callback or function() end,
                 items = {};
 
+                rainbow = options.rainbow == true,
+                rainbow_speed = clamp(tonumber(options.rainbow_speed or options.rainbowSpeed) or 0.15, 0.01, 1),
+                rainbow_frequency = clamp(library:round(tonumber(options.rainbow_frequency or options.rainbowFrequency) or 60, 1), 1, 120),
+                set_rainbow = nil,
+                set_rainbow_speed = nil,
+                set_rainbow_frequency = nil,
+
                 seperator = options.seperator or options.Seperator or false;
             }
 
             local dragging_sat = false 
             local dragging_hue = false 
             local dragging_alpha = false 
+            local dragging_freq = false
+            local dragging_speed = false
+            local rainbow_hovered = false
+            local rainbow_popup_open = false
+            local rainbow_slider_hovered = { frequency = false, speed = false }
+            local rainbow_accum = 0
+
+            local RAINBOW_FREQ_MIN, RAINBOW_FREQ_MAX = 1, 120
+            local RAINBOW_SPEED_MIN, RAINBOW_SPEED_MAX = 0.01, 1
 
             local h, s, v = cfg.color:ToHSV() 
             local a = cfg.alpha 
@@ -3313,7 +3365,7 @@
                         Name = "\0";
                         Position = dim2(0, 7, 0, 7);
                         BorderColor3 = rgb(0, 0, 0);
-                        Size = dim2(1, -14, 1, -80);
+                        Size = dim2(1, -14, 0, 115);
                         BorderSizePixel = 0;
                         BackgroundColor3 = rgb(255, 39, 39)
                     });
@@ -3394,9 +3446,9 @@
                     items[ "hue_gradient" ] = library:create( "TextButton" , {
                         Parent = items[ "colorpicker_components" ];
                         Name = "\0";
-                        Position = dim2(0, 10, 1, -64);
+                        Position = dim2(0, 10, 0, 131);
                         BorderColor3 = rgb(0, 0, 0);
-                        Size = dim2(1, -20, 0, 8);
+                        Size = dim2(0, 122, 0, 8);
                         BorderSizePixel = 0;
                         BackgroundColor3 = rgb(255, 255, 255);
                         AutoButtonColor = false;
@@ -3439,7 +3491,7 @@
                     items[ "alpha_gradient" ] = library:create( "TextButton" , {
                         Parent = items[ "colorpicker_components" ];
                         Name = "\0";
-                        Position = dim2(0, 10, 1, -46);
+                        Position = dim2(0, 10, 0, 149);
                         BorderColor3 = rgb(0, 0, 0);
                         Size = dim2(1, -20, 0, 8);
                         BorderSizePixel = 0;
@@ -3505,6 +3557,176 @@
                         Parent = items[ "alpha_indicator" ];
                         CornerRadius = dim(0, 6)
                     });
+                    
+                    -- Compact rainbow toggle sits just outside the hue bar's
+                    -- right edge so it never covers the gradient or picker.
+                    items[ "rainbow" ] = library:create( "TextButton" , {
+                        Text = "";
+                        AutoButtonColor = false;
+                        BorderColor3 = rgb(0, 0, 0);
+                        Parent = items[ "colorpicker_components" ];
+                        Name = "\0";
+                        BorderSizePixel = 0;
+                        Position = dim2(0, 136, 0, 126);
+                        Size = dim2(0, 18, 0, 18);
+                        BackgroundColor3 = rgb(33, 33, 35);
+                        ZIndex = 40
+                    });
+
+                    library:create( "UICorner" , {
+                        Parent = items[ "rainbow" ];
+                        CornerRadius = dim(0, 4)
+                    });
+
+                    items[ "rainbow_icon" ] = library:create( "ImageLabel" , {
+                        Parent = items[ "rainbow" ];
+                        Name = "\0";
+                        AnchorPoint = vec2(0.5, 0.5);
+                        Position = dim2(0.5, 0, 0.5, 0);
+                        Size = dim2(0, 14, 0, 14);
+                        BackgroundTransparency = 1;
+                        BorderSizePixel = 0;
+                        Image = "rbxassetid://103765621191575";
+                        ImageColor3 = rgb(245, 245, 245);
+                        ScaleType = Enum.ScaleType.Fit
+                    });
+
+                    -- Right-click settings popup, nested inside the picker
+                    -- popup. It is wide enough to cover the lower picker rows
+                    -- completely while open; the icon button draws above its
+                    -- top-right corner. It reuses the picker card's 1px
+                    -- frame and inset surface so it reads as part of the UI.
+                    items[ "rainbow_popup" ] = library:create( "TextButton" , {
+                        Parent = items[ "colorpicker_components" ];
+                        Name = "\0";
+                        Position = dim2(0, 8, 0, 125);
+                        Size = dim2(0, 148, 0, 66);
+                        BorderSizePixel = 0;
+                        BackgroundColor3 = rgb(25, 25, 29);
+                        Text = "";
+                        AutoButtonColor = false;
+                        Active = true;
+                        Visible = false;
+                        ZIndex = 30
+                    });
+
+                    library:create( "UICorner" , {
+                        Parent = items[ "rainbow_popup" ];
+                        CornerRadius = dim(0, 6)
+                    });
+
+                    items[ "rainbow_popup_inline" ] = library:create( "Frame" , {
+                        Parent = items[ "rainbow_popup" ];
+                        Name = "\0";
+                        Position = dim2(0, 1, 0, 1);
+                        Size = dim2(1, -2, 1, -2);
+                        BorderSizePixel = 0;
+                        BackgroundColor3 = rgb(22, 22, 24);
+                        ZIndex = 30
+                    });
+
+                    library:create( "UICorner" , {
+                        Parent = items[ "rainbow_popup_inline" ];
+                        CornerRadius = dim(0, 5)
+                    });
+
+                    local function create_rainbow_popup_slider(key, label_text, y, value_text, width, value_right)
+                        local button = library:create( "TextButton" , {
+                            Parent = items[ "rainbow_popup" ];
+                            Name = "\0";
+                            Position = dim2(0, 8, 0, y);
+                            Size = dim2(0, width, 0, 12);
+                            BackgroundTransparency = 1;
+                            BorderSizePixel = 0;
+                            Text = "";
+                            AutoButtonColor = false;
+                            ZIndex = 31
+                        });
+                        items[ "rainbow_" .. key .. "_slider" ] = button
+
+                        items[ "rainbow_" .. key .. "_label" ] = library:create( "TextLabel" , {
+                            FontFace = fonts.small;
+                            Parent = items[ "rainbow_popup" ];
+                            Name = "\0";
+                            Position = dim2(0, 8, 0, y - 14);
+                            Size = dim2(0, width, 0, 12);
+                            BackgroundTransparency = 1;
+                            BorderSizePixel = 0;
+                            Text = label_text;
+                            TextSize = 10;
+                            TextColor3 = rgb(245, 245, 245);
+                            TextXAlignment = Enum.TextXAlignment.Left;
+                            ZIndex = 31
+                        });
+
+                        items[ "rainbow_" .. key .. "_value" ] = library:create( "TextLabel" , {
+                            FontFace = fonts.small;
+                            Parent = items[ "rainbow_popup" ];
+                            Name = "\0";
+                            AnchorPoint = vec2(1, 0);
+                            Position = dim2(1, -value_right, 0, y - 14);
+                            Size = dim2(0, 70, 0, 12);
+                            BackgroundTransparency = 1;
+                            BorderSizePixel = 0;
+                            Text = value_text;
+                            TextSize = 10;
+                            TextColor3 = rgb(143, 143, 143);
+                            TextXAlignment = Enum.TextXAlignment.Right;
+                            ZIndex = 31
+                        });
+
+                        items[ "rainbow_" .. key .. "_track" ] = library:create( "Frame" , {
+                            Parent = button;
+                            Name = "\0";
+                            AnchorPoint = vec2(0, 0.5);
+                            Position = dim2(0, 0, 0.5, 0);
+                            Size = dim2(1, 0, 0, 4);
+                            BorderSizePixel = 0;
+                            BackgroundColor3 = rgb(33, 33, 35)
+                        });
+
+                        library:create( "UICorner" , {
+                            Parent = items[ "rainbow_" .. key .. "_track" ];
+                            CornerRadius = dim(0, 999)
+                        });
+
+                        items[ "rainbow_" .. key .. "_fill" ] = library:create( "Frame" , {
+                            Parent = items[ "rainbow_" .. key .. "_track" ];
+                            Name = "\0";
+                            AnchorPoint = vec2(0, 0.5);
+                            Position = dim2(0, 0, 0.5, 0);
+                            Size = dim2(0, 0, 0, 3);
+                            BorderSizePixel = 0;
+                            BackgroundColor3 = themes.preset.accent
+                        }); library:apply_theme(items[ "rainbow_" .. key .. "_fill" ], "accent", "BackgroundColor3");
+
+                        library:create( "UICorner" , {
+                            Parent = items[ "rainbow_" .. key .. "_fill" ];
+                            CornerRadius = dim(0, 999)
+                        });
+
+                        items[ "rainbow_" .. key .. "_knob" ] = library:create( "Frame" , {
+                            Parent = items[ "rainbow_" .. key .. "_fill" ];
+                            Name = "\0";
+                            AnchorPoint = vec2(0.5, 0.5);
+                            Position = dim2(1, 0, 0.5, 0);
+                            Size = dim2(0, 10, 0, 10);
+                            BorderSizePixel = 0;
+                            BackgroundColor3 = rgb(244, 244, 244)
+                        });
+
+                        library:create( "UICorner" , {
+                            Parent = items[ "rainbow_" .. key .. "_knob" ];
+                            CornerRadius = dim(0, 999)
+                        });
+
+                        return button
+                    end
+
+                    -- Row 1 ends before the icon button in the top-right corner;
+                    -- row 2 sits below the button and uses the full inner width.
+                    create_rainbow_popup_slider("frequency", "Frequency", 22, "60 Hz", 112, 28)
+                    create_rainbow_popup_slider("speed", "Speed", 52, "0.15", 132, 8)
                     
                     library:create( "UIGradient" , {
                         Rotation = 90;
@@ -3575,7 +3797,19 @@
             cfg.popup = items[ "colorpicker_holder" ]
             cfg.trigger = items[ "colorpicker" ]
 
+            local function set_rainbow_popup(bool)
+                bool = bool == true
+
+                if rainbow_popup_open == bool then
+                    return
+                end
+
+                rainbow_popup_open = bool
+                items[ "rainbow_popup" ].Visible = bool
+            end
+
             function cfg.set_visible(bool)
+                set_rainbow_popup(false)
                 items[ "colorpicker_holder" ].Parent = bool and library[ "items" ] or library[ "other" ]
 
                 if bool then
@@ -3656,7 +3890,7 @@
                 end
             end
 
-            function cfg.set(color, alpha)
+            function cfg.set(color, alpha, instant)
                 if type(color) == "boolean" then 
                     return
                 end 
@@ -3678,9 +3912,17 @@
                 local sat_width = (items[ "saturation_holder" ].AbsoluteSize.X - items[ "satvalpicker" ].AbsoluteSize.X) / popup_scale
                 local sat_height = (items[ "saturation_holder" ].AbsoluteSize.Y - items[ "satvalpicker" ].AbsoluteSize.Y) / popup_scale
 
-                library:tween(items[ "hue_picker" ], {Position = dim2(0, hue_range * h, 0.5, 0)}, Enum.EasingStyle.Linear, 0.05)
-                library:tween(items[ "alpha_picker" ], {Position = dim2(0, alpha_range * (1 - a), 0.5, 0)}, Enum.EasingStyle.Linear, 0.05)
-                library:tween(items[ "satvalpicker" ], {Position = dim2(0, s * sat_width, 1, 1 - v * sat_height)}, Enum.EasingStyle.Linear, 0.05)
+                if instant then
+                    -- Rainbow stepping moves the hue every frame; creating
+                    -- short tweens for each step churns objects unnecessarily.
+                    items[ "hue_picker" ].Position = dim2(0, hue_range * h, 0.5, 0)
+                    items[ "alpha_picker" ].Position = dim2(0, alpha_range * (1 - a), 0.5, 0)
+                    items[ "satvalpicker" ].Position = dim2(0, s * sat_width, 1, 1 - v * sat_height)
+                else
+                    library:tween(items[ "hue_picker" ], {Position = dim2(0, hue_range * h, 0.5, 0)}, Enum.EasingStyle.Linear, 0.05)
+                    library:tween(items[ "alpha_picker" ], {Position = dim2(0, alpha_range * (1 - a), 0.5, 0)}, Enum.EasingStyle.Linear, 0.05)
+                    library:tween(items[ "satvalpicker" ], {Position = dim2(0, s * sat_width, 1, 1 - v * sat_height)}, Enum.EasingStyle.Linear, 0.05)
+                end
 
                 items[ "alpha_indicator" ]:FindFirstChildOfClass("UIGradient").Color = rgbseq{rgbkey(0, rgb(112, 112, 112)), rgbkey(1, hsv(h, 1, 1))}; -- shit code
                 
@@ -3719,6 +3961,183 @@
                 cfg.set()
             end
 
+            local function update_rainbow_style()
+                local active = cfg.rainbow
+                local background
+                local icon_color
+
+                if active then
+                    background = rainbow_hovered and rgb(255, 255, 255) or rgb(238, 238, 242)
+                    icon_color = rgb(16, 16, 18)
+                else
+                    background = rainbow_hovered and rgb(42, 42, 45) or rgb(33, 33, 35)
+                    icon_color = rainbow_hovered and rgb(255, 255, 255) or rgb(245, 245, 245)
+                end
+
+                library:tween(items[ "rainbow" ], {
+                    BackgroundColor3 = background;
+                }, Enum.EasingStyle.Quad, 0.12)
+
+                library:tween(items[ "rainbow_icon" ], {
+                    ImageColor3 = icon_color;
+                }, Enum.EasingStyle.Quad, 0.12)
+            end
+
+            local function update_frequency_slider()
+                local fraction = (cfg.rainbow_frequency - RAINBOW_FREQ_MIN) / (RAINBOW_FREQ_MAX - RAINBOW_FREQ_MIN)
+                items[ "rainbow_frequency_fill" ].Size = dim2(fraction, 0, 0, 3)
+                items[ "rainbow_frequency_value" ].Text = string.format("%d Hz", cfg.rainbow_frequency)
+            end
+
+            local function update_speed_slider()
+                local fraction = (cfg.rainbow_speed - RAINBOW_SPEED_MIN) / (RAINBOW_SPEED_MAX - RAINBOW_SPEED_MIN)
+                items[ "rainbow_speed_fill" ].Size = dim2(fraction, 0, 0, 3)
+                items[ "rainbow_speed_value" ].Text = string.format("%.2f", cfg.rainbow_speed)
+            end
+
+            -- Match the library slider's hover/drag feedback: track lifts
+            -- from control surface to hover to drag, knob grows 10 -> 11 -> 12
+            -- (14 -> 15.4 -> 16.8 on screen at the picker's 1.4 scale), and the
+            -- muted value brightens from secondary to primary to white.
+            local function update_rainbow_slider_style(key, hovered, dragging)
+                local track = items[ "rainbow_" .. key .. "_track" ]
+                local knob = items[ "rainbow_" .. key .. "_knob" ]
+                local value = items[ "rainbow_" .. key .. "_value" ]
+
+                local track_color, knob_size, value_color
+                if dragging then
+                    track_color = rgb(52, 52, 56)
+                    knob_size = dim2(0, 12, 0, 12)
+                    value_color = rgb(255, 255, 255)
+                elseif hovered then
+                    track_color = rgb(45, 45, 49)
+                    knob_size = dim2(0, 11, 0, 11)
+                    value_color = rgb(210, 210, 210)
+                else
+                    track_color = rgb(33, 33, 35)
+                    knob_size = dim2(0, 10, 0, 10)
+                    value_color = rgb(143, 143, 143)
+                end
+
+                library:tween(track, {BackgroundColor3 = track_color}, Enum.EasingStyle.Quad, 0.12)
+                library:tween(knob, {Size = knob_size}, Enum.EasingStyle.Quad, 0.1)
+                library:tween(value, {TextColor3 = value_color}, Enum.EasingStyle.Quad, 0.12)
+            end
+
+            function cfg.set_rainbow_frequency(value)
+                cfg.rainbow_frequency = clamp(library:round(tonumber(value) or cfg.rainbow_frequency, 1), RAINBOW_FREQ_MIN, RAINBOW_FREQ_MAX)
+                update_frequency_slider()
+            end
+
+            function cfg.set_rainbow_speed(value)
+                cfg.rainbow_speed = clamp(library:round(tonumber(value) or cfg.rainbow_speed, 0.01), RAINBOW_SPEED_MIN, RAINBOW_SPEED_MAX)
+                update_speed_slider()
+            end
+
+            function cfg.set_rainbow(bool)
+                bool = bool == true
+
+                if cfg.rainbow == bool then
+                    return
+                end
+
+                cfg.rainbow = bool
+                -- Seed the accumulator so turning it on refreshes promptly even
+                -- at very low update frequencies.
+                rainbow_accum = bool and (1 / cfg.rainbow_frequency) or 0
+                update_rainbow_style()
+            end
+
+            items[ "rainbow" ].MouseButton1Click:Connect(function()
+                cfg.set_rainbow(not cfg.rainbow)
+            end)
+
+            items[ "rainbow" ].MouseButton2Down:Connect(function()
+                set_rainbow_popup(not rainbow_popup_open)
+            end)
+
+            items[ "rainbow" ].MouseEnter:Connect(function()
+                rainbow_hovered = true
+                update_rainbow_style()
+            end)
+
+            items[ "rainbow" ].MouseLeave:Connect(function()
+                rainbow_hovered = false
+                update_rainbow_style()
+            end)
+
+            for _, key in ipairs({"frequency", "speed"}) do
+                local slider = items[ "rainbow_" .. key .. "_slider" ]
+
+                slider.MouseEnter:Connect(function()
+                    rainbow_slider_hovered[key] = true
+
+                    if (key == "frequency" and dragging_freq) or (key == "speed" and dragging_speed) then
+                        return
+                    end
+
+                    update_rainbow_slider_style(key, true, false)
+                end)
+
+                slider.MouseLeave:Connect(function()
+                    rainbow_slider_hovered[key] = false
+
+                    if (key == "frequency" and dragging_freq) or (key == "speed" and dragging_speed) then
+                        return
+                    end
+
+                    update_rainbow_slider_style(key, false, false)
+                end)
+            end
+
+            items[ "rainbow_frequency_slider" ].MouseButton1Down:Connect(function()
+                dragging_freq = true
+                local slider = items[ "rainbow_frequency_slider" ]
+                local fraction = clamp((uis:GetMouseLocation().X - slider.AbsolutePosition.X) / slider.AbsoluteSize.X, 0, 1)
+                cfg.set_rainbow_frequency(RAINBOW_FREQ_MIN + fraction * (RAINBOW_FREQ_MAX - RAINBOW_FREQ_MIN))
+                update_rainbow_slider_style("frequency", true, true)
+            end)
+
+            items[ "rainbow_speed_slider" ].MouseButton1Down:Connect(function()
+                dragging_speed = true
+                local slider = items[ "rainbow_speed_slider" ]
+                local fraction = clamp((uis:GetMouseLocation().X - slider.AbsolutePosition.X) / slider.AbsoluteSize.X, 0, 1)
+                cfg.set_rainbow_speed(RAINBOW_SPEED_MIN + fraction * (RAINBOW_SPEED_MAX - RAINBOW_SPEED_MIN))
+                update_rainbow_slider_style("speed", true, true)
+            end)
+
+            library:connection(uis.InputBegan, function(input)
+                if not rainbow_popup_open then
+                    return
+                end
+
+                if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.MouseButton2 then
+                    return
+                end
+
+                local mouse = uis:GetMouseLocation()
+
+                local function inside(object)
+                    if not object or not object.Parent or not object.Visible then
+                        return false
+                    end
+
+                    local position = object.AbsolutePosition + vec2(0, gui_offset)
+                    local size = object.AbsoluteSize
+
+                    return mouse.X >= position.X and mouse.X <= position.X + size.X
+                        and mouse.Y >= position.Y and mouse.Y <= position.Y + size.Y
+                end
+
+                -- Clicks on the icon itself are handled by its own button
+                -- events (left toggles rainbow, right toggles this popup).
+                if inside(items[ "rainbow_popup" ]) or inside(items[ "rainbow" ]) then
+                    return
+                end
+
+                set_rainbow_popup(false)
+            end)
+
             items[ "colorpicker" ].MouseButton1Click:Connect(function()
                 cfg.open = not cfg.open 
 
@@ -3736,8 +4155,34 @@
                     dragging_sat = false
                     dragging_hue = false
                     dragging_alpha = false
+
+                    if dragging_freq then
+                        dragging_freq = false
+                        update_rainbow_slider_style("frequency", rainbow_slider_hovered.frequency, false)
+                    end
+
+                    if dragging_speed then
+                        dragging_speed = false
+                        update_rainbow_slider_style("speed", rainbow_slider_hovered.speed, false)
+                    end
                 end
             end)    
+
+            library:connection(uis.InputChanged, function(input)
+                if input.UserInputType ~= Enum.UserInputType.MouseMovement then
+                    return
+                end
+
+                if dragging_freq then
+                    local slider = items[ "rainbow_frequency_slider" ]
+                    local fraction = clamp((input.Position.X - slider.AbsolutePosition.X) / slider.AbsoluteSize.X, 0, 1)
+                    cfg.set_rainbow_frequency(RAINBOW_FREQ_MIN + fraction * (RAINBOW_FREQ_MAX - RAINBOW_FREQ_MIN))
+                elseif dragging_speed then
+                    local slider = items[ "rainbow_speed_slider" ]
+                    local fraction = clamp((input.Position.X - slider.AbsolutePosition.X) / slider.AbsoluteSize.X, 0, 1)
+                    cfg.set_rainbow_speed(RAINBOW_SPEED_MIN + fraction * (RAINBOW_SPEED_MAX - RAINBOW_SPEED_MIN))
+                end
+            end)
 
             items[ "alpha_gradient" ].MouseButton1Down:Connect(function()
                 dragging_alpha = true 
@@ -3745,6 +4190,9 @@
             end)
             
             items[ "hue_gradient" ].MouseButton1Down:Connect(function()
+                -- Grabbing the hue bar takes manual control; cycling would
+                -- immediately override the hue the user just picked.
+                cfg.set_rainbow(false)
                 dragging_hue = true 
                 cfg.update_color()
             end)
@@ -3781,13 +4229,41 @@
             end)
 
             items[ "input" ].Focused:Connect(function()
+                -- Stop cycling before the user edits, otherwise the live
+                -- color would overwrite the text box every frame.
+                cfg.set_rainbow(false)
                 library:tween(items[ "input" ], {TextColor3 = rgb(245, 245, 245)})
             end)
 
             items[ "input" ].FocusLost:Connect(function()
                 library:tween(items[ "input" ], {TextColor3 = rgb(79, 79, 79)})
             end)
-            
+
+            update_rainbow_style()
+            update_frequency_slider()
+            update_speed_slider()
+
+            library:connection(run.RenderStepped, function(delta_time)
+                if not cfg.rainbow then
+                    return
+                end
+
+                -- Advance only the hue. Saturation, value, and alpha stay put,
+                -- so pastel/dark/transparent choices keep their character.
+                h = (h + delta_time * cfg.rainbow_speed) % 1
+
+                -- Refresh the actual color at the configured frequency; low
+                -- frequencies keep the same average speed but step instead of
+                -- blending smoothly.
+                rainbow_accum += delta_time
+                local interval = 1 / cfg.rainbow_frequency
+
+                if rainbow_accum >= interval then
+                    rainbow_accum = rainbow_accum % interval
+                    cfg.set(nil, nil, true)
+                end
+            end)
+
             cfg.set(cfg.color, cfg.alpha)
             config_flags[cfg.flag] = cfg.set
 
@@ -3938,6 +4414,8 @@
 
                 open = false,
                 binding = nil, 
+                listening = false,
+                holding = false,
 
                 hold_instances = {},
                 items = {};
@@ -4224,14 +4702,29 @@
                 library:close_element(cfg)
             end
         
+            local swallow_trigger = false
+
             items[ "keybind_holder" ].MouseButton1Down:Connect(function()
+                -- Clicking the chip again while it is listening binds Mouse 1,
+                -- so the trigger must not restart the listen.
+                if cfg.listening or swallow_trigger then
+                    return
+                end
+
                 -- Suppress the menu toggle while the user is listening for a
                 -- new key, otherwise setting the menu key to Delete would close
                 -- the menu before the keybind could capture it.
+                cfg.listening = true
                 library.binding_key = true
+                items[ "key" ].Text = "..."
 
+                -- Let this initiating click finish before listening, or its
+                -- own input would be captured as a Mouse 1 bind.
                 task.wait()
-                items[ "key" ].Text = "..."	
+
+                if not cfg.listening then
+                    return
+                end
 
                 if cfg.binding then
                     cfg.binding:Disconnect()
@@ -4240,6 +4733,19 @@
 
                 cfg.binding = library:connection(uis.InputBegan, function(keycode, game_event)  
                     local selected = keycode.KeyCode ~= Enum.KeyCode.Unknown and keycode.KeyCode or keycode.UserInputType
+
+                    -- A mouse press that lands on the chip fires the chip's
+                    -- button event in the same input dispatch; swallow that
+                    -- event so binding Mouse 1 or Mouse 2 does not relaunch the
+                    -- listen or open the mode menu.
+                    if keycode.UserInputType == Enum.UserInputType.MouseButton1 or keycode.UserInputType == Enum.UserInputType.MouseButton2 then
+                        swallow_trigger = true
+                        task.defer(function()
+                            swallow_trigger = false
+                        end)
+                    end
+
+                    cfg.listening = false
 
                     -- Clear on the next resumption, not inline: the menu-toggle
                     -- listener may run after this one for the same input, and
@@ -4264,35 +4770,52 @@
             end)
 
             items[ "keybind_holder" ].MouseButton2Down:Connect(function()
+                if cfg.listening or swallow_trigger then
+                    return
+                end
+
                 cfg.open = not cfg.open 
 
                 cfg.set_visible(cfg.open)
             end)
 
             library:connection(uis.InputBegan, function(input, game_event) 
-                if not game_event then
-                    local selected_key = input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode or input.UserInputType
+                if cfg.listening then
+                    return
+                end
 
-                    if selected_key == cfg.key then 
-                        if cfg.mode == "Toggle" then 
-                            cfg.active = not cfg.active
-                            cfg.set(cfg.active)
-                        elseif cfg.mode == "Hold" then 
-                            cfg.set(true)
-                        end
+                local is_keyboard = input.UserInputType == Enum.UserInputType.Keyboard
+                local selected_key = is_keyboard and input.KeyCode or input.UserInputType
+
+                if selected_key ~= cfg.key then
+                    return
+                end
+
+                if not is_keyboard and library:mouse_over_menu() then
+                    return
+                end
+
+                if not game_event then
+                    if cfg.mode == "Toggle" then 
+                        cfg.active = not cfg.active
+                        cfg.set(cfg.active)
+                    elseif cfg.mode == "Hold" then 
+                        cfg.holding = true
+                        cfg.set(true)
                     end
                 end
             end)    
 
             library:connection(uis.InputEnded, function(input, game_event) 
-                if game_event then 
-                    return 
-                end 
-
                 local selected_key = input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode or input.UserInputType
     
-                if selected_key == cfg.key then
-                    if cfg.mode == "Hold" then 
+                if selected_key == cfg.key and cfg.mode == "Hold" then
+                    -- Release even when the engine flags the release as
+                    -- game-processed (mouse-up over a GUI can do that): the
+                    -- press already activated the hold, so ignoring the
+                    -- release would leave it stuck active.
+                    if not game_event or cfg.holding then
+                        cfg.holding = false
                         cfg.set(false)
                     end
                 end

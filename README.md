@@ -87,8 +87,8 @@ Every window gets a **Settings** tab, added after the tabs you create and
 selected last in the sidebar:
 
 - **Menu Accent** — a colorpicker that recolors every accent-tinted control
-- **Menu Key** — a keybind that changes the menu toggle; click it, press a key,
-  and Escape cancels the listen. The default is `Delete`.
+- **Menu Key** — a keybind that changes the menu toggle; click it, press a key
+  or mouse button, and Escape cancels the listen. The default is `Delete`.
 - **Unload UI** — a button that closes the menu and clears `getgenv().library`.
 - Any extra rows supplied through `Settings`.
 
@@ -194,7 +194,7 @@ omitted), `callback`, and `seperator`. Elements are stored in
 | `section:dropdown` | `items`, `default`, `multi`, `width`, `callback(value)` |
 | `section:textbox` | `placeholder`, `default`, `visible`, `callback(text)` |
 | `section:keybind` | `key`, `mode = "Toggle" / "Hold" / "Always"`, `default`, `callback(active)` |
-| `section:colorpicker` | `color`, `alpha`, `callback(color, alpha)` |
+| `section:colorpicker` | `color`, `alpha`, `rainbow`, `rainbow_speed`, `rainbow_frequency`, `callback(color, alpha)` |
 | `section:button` | `callback()` |
 | `section:label` | `info` |
 | `section:list` | `options`, `callback(option)`; `refresh_options(options)` to rebuild |
@@ -206,6 +206,70 @@ not a colon:
 Library.flags.aim_enabled                    -- current value
 Window.settings.keybind.set(Enum.KeyCode.F6) -- rebind the menu key
 ```
+
+### Mouse binds
+
+Keybinds accept mouse buttons as well as keyboard keys:
+`Enum.UserInputType.MouseButton1`, `MouseButton2`, and `MouseButton3` (shown as
+`MB1`, `MB2`, and `MB3`). While a keybind is listening, click anywhere —
+including the bind chip itself — to bind that mouse button; the click that
+opened the listen is never captured.
+
+```lua
+aim:keybind({
+    name = "Aim key",
+    flag = "rage_key",
+    key = Enum.UserInputType.MouseButton1,
+    mode = "Hold",
+})
+```
+
+A mouse-bound keybind reacts to clicks in the game world and ignores clicks
+inside the menu window. `Hold` releases when the button comes up, even if the
+engine flags the release as game-processed. The Menu Key can also be bound to a
+mouse button: while the menu is open, clicks inside the window (chrome, labels,
+tabs, and controls) never toggle it — only unprocessed clicks outside the
+window do.
+
+### Rainbow color mode
+
+Every colorpicker popup has a compact 1:1 rainbow icon button sitting just
+outside the top-right edge of the hue slider. Left-clicking it toggles Rainbow
+mode: the button turns near-white and its icon inverts to black while the hue
+cycles. Saturation and value (so pastel, dark, and bright colors keep those
+qualities) and the alpha transparency stay exactly as set.
+
+```lua
+local glow = section:colorpicker({
+    name = "Glow",
+    flag = "glow_color",
+    color = Color3.fromHSV(0.55, 0.45, 0.85),
+    rainbow = true,            -- optional: start cycling immediately
+    rainbow_speed = 0.15,      -- hue cycles per second (default 0.15)
+    rainbow_frequency = 60,    -- color refreshes per second (default 60)
+})
+
+glow.set_rainbow(false)        -- toggle it from code
+glow.set_rainbow_frequency(8)  -- refresh 8 times per second (1..120 Hz)
+glow.set_rainbow_speed(0.4)    -- 0.4 hue cycles per second (0.01..1)
+```
+
+Right-clicking the icon opens a small Frequency/Speed popup nested inside the
+colorpicker popup. It is built as a miniature of the picker card: a dark
+`rgb(22,22,24)` surface inside a 1px `rgb(25,25,29)` frame, with white labels,
+muted values that brighten on hover and turn white while dragging, thin accent
+slider fills, white knobs, and the same hover/drag track feedback as the
+library's sliders. **Frequency** (1–120 Hz, default 60) sets how often the
+color refreshes: low values keep the same average hue speed but update in
+visible steps, like a laggy rainbow. **Speed** (0.01–1 hue cycles per second,
+default 0.15) sets how fast the hue travels along the slider.
+
+Cycling continues while the popup or menu is closed. Dragging saturation or
+alpha keeps it running, and `glow.set(color, alpha)` re-seeds the color while
+cycling continues. Grabbing the hue bar, focusing the color text field, or
+left-clicking the icon again stops cycling. The Frequency/Speed popup closes
+when you right-click the icon again, click elsewhere in the picker, or close
+the colorpicker.
 
 ## Themes and flags
 
